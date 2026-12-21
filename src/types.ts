@@ -82,6 +82,13 @@ export interface FpsInfo {
   mangohud_installed: boolean;
 }
 
+export interface FanBoostStatus {
+  available: boolean;
+  writable: boolean;
+  enabled: boolean;
+  mode_byte: number;
+}
+
 export interface AudioBands {
   bass: number;
   punch: number;

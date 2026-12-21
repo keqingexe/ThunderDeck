@@ -30,15 +30,19 @@ chmod 0666 /sys/devices/system/cpu/intel_pstate/no_turbo /sys/devices/system/cpu
 udevadm control --reload-rules
 echo "✓ udev kuralları (add|change|bind) ve RAPL/CPU güç izinleri uygulandı!"
 
-# 1b. Persistent boot-time RAPL / cpufreq / intel_pstate permissions for custom power profiles
+# 1b. Persistent boot-time RAPL / cpufreq / intel_pstate / acpi_call permissions
+echo "acpi_call" | tee /etc/modules-load.d/acpi_call.conf > /dev/null
+modprobe acpi_call 2>/dev/null || true
+chmod 0666 /proc/acpi/call 2>/dev/null || true
+
 cat <<'EOF' | tee "$POWER_PERMS_SERVICE" > /dev/null
 [Unit]
-Description=Thunderobot Control Center Power Profile Sysfs Permissions
-After=systemd-udevd.service
+Description=Thunderobot Control Center Power & EC Sysfs Permissions
+After=systemd-udevd.service systemd-modules-load.service
 
 [Service]
 Type=oneshot
-ExecStart=/bin/bash -c 'chmod 0666 /sys/class/powercap/intel-rapl:0/constraint_*_power_limit_uw /sys/devices/system/cpu/cpu*/cpufreq/scaling_governor /sys/devices/system/cpu/cpu*/cpufreq/energy_performance_preference /sys/devices/system/cpu/intel_pstate/no_turbo /sys/devices/system/cpu/intel_pstate/max_perf_pct 2>/dev/null || true'
+ExecStart=/bin/bash -c 'chmod 0666 /sys/class/powercap/intel-rapl:0/constraint_*_power_limit_uw /sys/devices/system/cpu/cpu*/cpufreq/scaling_governor /sys/devices/system/cpu/cpu*/cpufreq/energy_performance_preference /sys/devices/system/cpu/intel_pstate/no_turbo /sys/devices/system/cpu/intel_pstate/max_perf_pct /proc/acpi/call 2>/dev/null || true'
 RemainAfterExit=yes
 
 [Install]
@@ -46,7 +50,7 @@ WantedBy=multi-user.target
 EOF
 systemctl daemon-reload
 systemctl enable --now thunderobot-power-perms.service
-echo "✓ thunderobot-power-perms.service aktif (Özel Güç Profilleri şifresiz çalışacak)!"
+echo "✓ thunderobot-power-perms.service aktif (Güç Profilleri & Donanım Fan Boost şifresiz çalışacak)!"
 
 # 2. Boot/SDDM headless RGB daemon systemd service
 if [ -x "$BINARY" ]; then

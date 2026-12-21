@@ -17,6 +17,7 @@ import {
   Sliders,
   Sparkles,
   Sun,
+  Wind,
   Zap,
 } from "lucide-react";
 import {
@@ -25,6 +26,7 @@ import {
   AutomationRuntimeStatus,
   COLOR_PRESETS,
   ControlsState,
+  FanBoostStatus,
   hexToRgb,
   HudConfig,
   LightingConfig,
@@ -248,6 +250,12 @@ export default function App() {
     useState<AutomationRuntimeStatus | null>(null);
   const [hudVisible, setHudVisible] = useState(false);
   const [hudConfig, setHudConfig] = useState<HudConfig>(DEFAULT_HUD_CONFIG);
+  const [fanBoost, setFanBoost] = useState<FanBoostStatus>({
+    available: false,
+    writable: false,
+    enabled: false,
+    mode_byte: 0,
+  });
 
   const accent = rgbToHex(lighting.kbd_r, lighting.kbd_g, lighting.kbd_b);
 
@@ -296,6 +304,10 @@ export default function App() {
 
     invoke<HudConfig>("get_hud_config")
       .then(setHudConfig)
+      .catch(() => {});
+
+    invoke<FanBoostStatus>("get_fan_boost_status")
+      .then(setFanBoost)
       .catch(() => {});
   }, []);
 
@@ -484,6 +496,23 @@ export default function App() {
     setHudConfig(next);
     try {
       await invoke("set_hud_config", { config: next });
+    } catch (e) {
+      showToast(String(e), true);
+    }
+  };
+
+  const handleToggleFanBoost = async () => {
+    const target = !fanBoost.enabled;
+    try {
+      const updated = await invoke<FanBoostStatus>("set_fan_boost", {
+        enabled: target,
+      });
+      setFanBoost(updated);
+      showToast(
+        updated.enabled
+          ? "🚀 Fan Boost AKTİF! (~5000 RPM Maksimum Soğutma)"
+          : "Fan Boost kapatıldı — Otomatik EC moduna dönüldü"
+      );
     } catch (e) {
       showToast(String(e), true);
     }
@@ -752,14 +781,82 @@ export default function App() {
                   label="Ana Fan (CPU)"
                   rpm={telemetry.fan1_rpm}
                   pwmPct={telemetry.fan1_pwm_pct}
-                  accent={accent}
+                  accent={fanBoost.enabled ? "#ef4444" : accent}
                 />
                 <FanTurbine
                   label="İkincil Fan (GPU)"
                   rpm={telemetry.fan2_rpm}
                   pwmPct={telemetry.fan2_pwm_pct}
-                  accent="#a855f7"
+                  accent={fanBoost.enabled ? "#f97316" : "#a855f7"}
                 />
+              </div>
+
+              {/* Hardware Fan Boost Card (EC 0x0751 = 0x40 via acpi_call) */}
+              <div
+                className="glass-card rounded-2xl p-4 flex flex-wrap items-center justify-between gap-4 border transition-colors"
+                style={{
+                  borderColor: fanBoost.enabled
+                    ? "rgba(239, 68, 68, 0.55)"
+                    : undefined,
+                  boxShadow: fanBoost.enabled
+                    ? "0 0 24px rgba(239, 68, 68, 0.18)"
+                    : undefined,
+                }}
+              >
+                <div className="flex items-center gap-3">
+                  <div
+                    className="w-10 h-10 rounded-xl flex items-center justify-center"
+                    style={{
+                      background: fanBoost.enabled
+                        ? "rgba(239, 68, 68, 0.2)"
+                        : `${accent}18`,
+                      border: `1px solid ${
+                        fanBoost.enabled
+                          ? "rgba(239, 68, 68, 0.5)"
+                          : `${accent}44`
+                      }`,
+                    }}
+                  >
+                    <Wind
+                      size={20}
+                      className={fanBoost.enabled ? "text-red-400 animate-spin" : ""}
+                      style={{ color: fanBoost.enabled ? undefined : accent }}
+                    />
+                  </div>
+                  <div>
+                    <div className="text-sm font-bold text-white flex items-center gap-2">
+                      Donanım Fan Boost (%100 Turbo)
+                      {fanBoost.enabled && (
+                        <span className="text-[10px] px-2 py-0.5 rounded-full bg-red-500/20 text-red-300 border border-red-500/40 font-semibold">
+                          MAKSİMUM RPM
+                        </span>
+                      )}
+                    </div>
+                    <div className="text-xs text-slate-400">
+                      {fanBoost.writable
+                        ? "Doğrudan Uniwill EC (0x0751) üzerinden çift fanı ~5000 RPM'e çıkarır"
+                        : "acpi_call izni gerekli: sudo ./install-udev.sh çalıştır"}
+                    </div>
+                  </div>
+                </div>
+                <motion.button
+                  whileTap={{ scale: 0.96 }}
+                  onClick={handleToggleFanBoost}
+                  className="px-4 py-2 rounded-xl text-xs font-bold cursor-pointer transition-colors"
+                  style={{
+                    background: fanBoost.enabled
+                      ? "rgba(239, 68, 68, 0.25)"
+                      : `${accent}22`,
+                    color: fanBoost.enabled ? "#fca5a5" : accent,
+                    border: `1px solid ${
+                      fanBoost.enabled
+                        ? "rgba(239, 68, 68, 0.65)"
+                        : `${accent}66`
+                    }`,
+                  }}
+                >
+                  {fanBoost.enabled ? "Fan Boost Kapat (Auto)" : "🚀 Fan Boost Aç"}
+                </motion.button>
               </div>
 
               {/* Quick Power Profile Strip */}

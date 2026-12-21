@@ -1,5 +1,6 @@
 mod audio;
 mod automation;
+mod ec;
 mod effects;
 mod hardware;
 mod hud;
@@ -10,6 +11,7 @@ mod thermal;
 
 use audio::{AudioBands, AudioReactiveState};
 use automation::{AutomationConfig, AutomationRuntime, AutomationRuntimeStatus};
+use ec::FanBoostStatus;
 use hardware::{ControlsState, CpuStatTracker, LightingConfig, Telemetry};
 use hud::{FpsInfo, HudConfig};
 use monitor::{ProcessMonitor, ProcessSnapshot, SessionHistory, SessionHistoryReport};
@@ -262,6 +264,16 @@ fn snap_hyprland_hud_position() {
 #[tauri::command]
 fn get_live_fps() -> FpsInfo {
     hud::read_live_fps()
+}
+
+#[tauri::command]
+fn get_fan_boost_status() -> FanBoostStatus {
+    ec::get_fan_boost_status()
+}
+
+#[tauri::command]
+fn set_fan_boost(enabled: bool) -> Result<FanBoostStatus, String> {
+    ec::set_fan_boost(enabled)
 }
 
 #[tauri::command]
@@ -710,6 +722,8 @@ pub fn run() {
             get_hud_config,
             set_hud_config,
             get_live_fps,
+            get_fan_boost_status,
+            set_fan_boost,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
