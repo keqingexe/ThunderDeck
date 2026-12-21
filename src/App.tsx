@@ -4,12 +4,11 @@ import { AnimatePresence, motion } from "framer-motion";
 import {
   Activity,
   BatteryCharging,
-  Cpu,
   Flame,
   Gauge,
   Keyboard,
+  Music,
   Palette,
-  Power,
   ShieldAlert,
   Sliders,
   Sparkles,
@@ -21,13 +20,19 @@ import {
   ControlsState,
   hexToRgb,
   LightingConfig,
+  PowerLiveStatus,
+  PowerProfile,
+  PowerProfilesStore,
   RgbEffect,
   rgbToHex,
   Telemetry,
+  ThermalAlertConfig,
 } from "./types";
 import { FanTurbine } from "./components/FanTurbine";
 import { RadialGauge } from "./components/RadialGauge";
 import { KeyboardPreview } from "./components/KeyboardPreview";
+import { PowerProfilesPanel } from "./components/PowerProfilesPanel";
+import { ThermalAlertsPanel } from "./components/ThermalAlertsPanel";
 
 type TabId = "dashboard" | "lighting" | "power" | "system";
 
@@ -88,7 +93,20 @@ const EFFECTS: { id: RgbEffect; label: string; desc: string }[] = [
   { id: "rainbow", label: "Gökkuşağı", desc: "Akıcı 360° spektrum döngüsü" },
   { id: "cyber_pulse", label: "Cyber Pulse", desc: "İki neon renk arası nabız" },
   { id: "temp_reactive", label: "Termal Tepki", desc: "CPU ısısına göre renk değişimi" },
+  { id: "audio_reactive", label: "Müzik Reaktif", desc: "PipeWire bas ritmine göre ışık" },
 ];
+
+const DEFAULT_THERMAL: ThermalAlertConfig = {
+  enabled: true,
+  cpu_threshold: 90,
+  gpu_threshold: 88,
+  cooldown_secs: 60,
+};
+
+const DEFAULT_POWER_STORE: PowerProfilesStore = {
+  active_profile_id: "balanced",
+  profiles: [],
+};
 
 const SpringToggle: React.FC<{
   label: string;
@@ -134,6 +152,12 @@ export default function App() {
   const [gpuHistory, setGpuHistory] = useState<number[]>([46, 46, 47, 46, 46]);
   const [hexInput, setHexInput] = useState("#42f5e3");
   const [toast, setToast] = useState<{ msg: string; err?: boolean } | null>(null);
+  const [audioLevel, setAudioLevel] = useState(0);
+  const [thermalConfig, setThermalConfig] =
+    useState<ThermalAlertConfig>(DEFAULT_THERMAL);
+  const [powerStore, setPowerStore] =
+    useState<PowerProfilesStore>(DEFAULT_POWER_STORE);
+  const [powerLive, setPowerLive] = useState<PowerLiveStatus | null>(null);
 
   const accent = rgbToHex(lighting.kbd_r, lighting.kbd_g, lighting.kbd_b);
 
@@ -159,7 +183,33 @@ export default function App() {
     invoke<ControlsState>("get_controls")
       .then(setControls)
       .catch(() => {});
+
+    invoke<ThermalAlertConfig>("get_thermal_config")
+      .then(setThermalConfig)
+      .catch(() => {});
+
+    invoke<PowerProfilesStore>("get_power_profiles")
+      .then(setPowerStore)
+      .catch(() => {});
+
+    invoke<PowerLiveStatus>("get_power_live_status")
+      .then(setPowerLive)
+      .catch(() => {});
   }, []);
+
+  // Poll live PipeWire bass level only when audio_reactive is active
+  useEffect(() => {
+    if (lighting.kbd_effect !== "audio_reactive") {
+      setAudioLevel(0);
+      return;
+    }
+    const id = setInterval(() => {
+      invoke<number>("get_audio_level")
+        .then(setAudioLevel)
+        .catch(() => {});
+    }, 50);
+    return () => clearInterval(id);
+  }, [lighting.kbd_effect]);
 
   // Poll telemetry every 1.2s
   useEffect(() => {
@@ -203,6 +253,84 @@ export default function App() {
       await invoke("set_charge_type", { mode });
       setTelemetry((t) => ({ ...t, charge_type: mode }));
       showToast(`Pil modu: ${mode}`);
+    } catch (e) {
+      showToast(String(e), true);
+    }
+  };
+
+  const updateThermalConfig = async (next: ThermalAlertConfig) => {
+    setThermalConfig(next);
+    try {
+      await invoke("set_thermal_config", { config: next });
+    } catch (e) {
+      showToast(String(e), true);
+    }
+  };
+
+  const triggerTestNotification = async () => {
+    try {
+      await invoke("test_thermal_notification");
+      showToast("Masaüstü test bildirimi gönderildi!");
+    } catch (e) {
+      showToast(String(e), true);
+    }
+  };
+
+  const refreshPowerLive = () => {
+    invoke<PowerLiveStatus>("get_power_live_status")
+      .then(setPowerLive)
+      .catch(() => {});
+    invoke<ControlsState>("get_controls")
+      .then(setControls)
+      .catch(() => {});
+    invoke<LightingConfig>("get_lighting")
+      .then((cfg) => {
+        setLighting(cfg);
+        setHexInput(rgbToHex(cfg.kbd_r, cfg.kbd_g, cfg.kbd_b));
+      })
+      .catch(() => {});
+  };
+
+  const handleApplyProfile = async (id: string) => {
+    try {
+      const updated = await invoke<PowerProfilesStore>("apply_power_profile", {
+        id,
+      });
+      setPowerStore(updated);
+      refreshPowerLive();
+      const name = updated.profiles.find((p) => p.id === id)?.name || id;
+      showToast(`Güç profili uygulandı: ${name}`);
+    } catch (e) {
+      showToast(String(e), true);
+    }
+  };
+
+  const handleSaveProfile = async (
+    profile: PowerProfile,
+    applyAfter: boolean
+  ) => {
+    try {
+      const updated = await invoke<PowerProfilesStore>("save_power_profile", {
+        profile,
+      });
+      setPowerStore(updated);
+      if (applyAfter) {
+        await handleApplyProfile(profile.id);
+      } else {
+        showToast(`Profil kaydedildi: ${profile.name}`);
+      }
+    } catch (e) {
+      showToast(String(e), true);
+    }
+  };
+
+  const handleDeleteProfile = async (id: string) => {
+    try {
+      const updated = await invoke<PowerProfilesStore>("delete_power_profile", {
+        id,
+      });
+      setPowerStore(updated);
+      showToast("Özel profil silindi");
     } catch (e) {
       showToast(String(e), true);
     }
@@ -407,6 +535,54 @@ export default function App() {
                 />
               </div>
 
+              {/* Quick Power Profile Strip */}
+              {powerStore.profiles.length > 0 && (
+                <div className="glass-card rounded-2xl p-4 flex flex-wrap items-center justify-between gap-3">
+                  <div className="flex items-center gap-3">
+                    <Gauge size={18} style={{ color: accent }} />
+                    <div>
+                      <div className="text-sm font-semibold text-white">
+                        Hızlı Güç Profili
+                      </div>
+                      <div className="text-xs text-slate-400">
+                        {powerLive
+                          ? `PL1 ${powerLive.pl1_watts}W / PL2 ${powerLive.pl2_watts}W • ${powerLive.governor}`
+                          : "Tek tıkla özel güç profilleri arası geçiş"}
+                      </div>
+                    </div>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    {powerStore.profiles.slice(0, 4).map((p) => {
+                      const active = powerStore.active_profile_id === p.id;
+                      return (
+                        <button
+                          key={p.id}
+                          onClick={() => handleApplyProfile(p.id)}
+                          className="px-3 py-1.5 rounded-lg text-xs font-semibold cursor-pointer transition-all"
+                          style={{
+                            background: active
+                              ? `${accent}26`
+                              : "rgba(30,41,59,0.7)",
+                            color: active ? accent : "#cbd5e1",
+                            border: `1px solid ${
+                              active ? `${accent}77` : "rgba(148,163,184,0.16)"
+                            }`,
+                          }}
+                        >
+                          {p.name}
+                        </button>
+                      );
+                    })}
+                    <button
+                      onClick={() => setTab("power")}
+                      className="px-3 py-1.5 rounded-lg text-xs font-semibold text-slate-300 hover:text-white bg-slate-800/80 cursor-pointer"
+                    >
+                      Tümünü Yönet →
+                    </button>
+                  </div>
+                </div>
+              )}
+
               {/* Quick RGB Bar */}
               <div className="glass-card rounded-2xl p-4 flex flex-wrap items-center justify-between gap-4">
                 <div className="flex items-center gap-3">
@@ -479,10 +655,54 @@ export default function App() {
                 </p>
               </div>
 
-              <KeyboardPreview config={lighting} cpuTemp={telemetry.cpu_temp} />
+              <KeyboardPreview
+                config={lighting}
+                cpuTemp={telemetry.cpu_temp}
+                audioLevel={audioLevel}
+              />
+
+              {/* Live PipeWire Bass Visualizer when audio_reactive is active */}
+              {lighting.kbd_effect === "audio_reactive" && (
+                <div className="glass-card rounded-2xl p-4 flex items-center justify-between gap-4">
+                  <div className="flex items-center gap-3">
+                    <Music size={18} style={{ color: accent }} />
+                    <div>
+                      <div className="text-xs font-bold text-white">
+                        PipeWire Canlı Bas Algılayıcı
+                      </div>
+                      <div className="text-[11px] text-slate-400">
+                        Varsayılan ses çıkışının (Spotify, YouTube, oyun) bas ritmini dinliyor
+                      </div>
+                    </div>
+                  </div>
+                  <div className="flex items-end gap-1 h-8">
+                    {Array.from({ length: 14 }).map((_, i) => {
+                      const curve = Math.sin(((i + 1) / 15) * Math.PI);
+                      const h = Math.max(
+                        16,
+                        Math.min(100, audioLevel * 125 * (0.55 + curve * 0.65))
+                      );
+                      return (
+                        <div
+                          key={i}
+                          className="w-1.5 rounded-full transition-all duration-75"
+                          style={{
+                            height: `${h}%`,
+                            background: `linear-gradient(to top, ${accent}, ${rgbToHex(
+                              lighting.kbd_secondary_r,
+                              lighting.kbd_secondary_g,
+                              lighting.kbd_secondary_b
+                            )})`,
+                          }}
+                        />
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
 
               {/* Effect Selector */}
-              <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
+              <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
                 {EFFECTS.map((ef) => {
                   const active = lighting.kbd_effect === ef.id;
                   return (
@@ -567,10 +787,13 @@ export default function App() {
                     </div>
                   </div>
 
-                  {lighting.kbd_effect === "cyber_pulse" && (
+                  {(lighting.kbd_effect === "cyber_pulse" ||
+                    lighting.kbd_effect === "audio_reactive") && (
                     <div className="flex items-center justify-between pt-2 border-t border-slate-800">
                       <span className="text-xs text-slate-300">
-                        İkinci Nabız Rengi
+                        {lighting.kbd_effect === "audio_reactive"
+                          ? "Bas Vuruş (Drop) Rengi"
+                          : "İkinci Nabız Rengi"}
                       </span>
                       <input
                         type="color"
@@ -649,7 +872,11 @@ export default function App() {
 
                   <div>
                     <div className="flex justify-between text-xs mb-2">
-                      <span className="text-slate-400">Animasyon Hızı</span>
+                      <span className="text-slate-400">
+                        {lighting.kbd_effect === "audio_reactive"
+                          ? "Bas Hassasiyeti (Gain)"
+                          : "Animasyon Hızı"}
+                      </span>
                       <span className="font-bold text-white">
                         {lighting.kbd_speed} / 10
                       </span>
@@ -722,12 +949,21 @@ export default function App() {
             >
               <div>
                 <h1 className="text-2xl font-bold tracking-tight text-white">
-                  Güç, Pil & GPU cTGP
+                  Güç Profilleri, Pil & GPU cTGP
                 </h1>
                 <p className="text-xs text-slate-400 mt-0.5">
-                  Pil koruma profilleri ve Uniwill güç yönetimi ayarları
+                  Ayrıntılı özel TDP/CPU profilleri, pil koruma ve Uniwill güç ayarları
                 </p>
               </div>
+
+              <PowerProfilesPanel
+                store={powerStore}
+                live={powerLive}
+                accent={accent}
+                onApply={handleApplyProfile}
+                onSave={handleSaveProfile}
+                onDelete={handleDeleteProfile}
+              />
 
               {/* Battery Overview */}
               <div className="glass-card rounded-2xl p-5 space-y-4">
@@ -882,12 +1118,19 @@ export default function App() {
             >
               <div>
                 <h1 className="text-2xl font-bold tracking-tight text-white">
-                  Donanım & Kısayol Kontrolleri
+                  Donanım, Termal Uyarılar & Kısayollar
                 </h1>
                 <p className="text-xs text-slate-400 mt-0.5">
-                  Uniwill EC üzerinden doğrudan klavye, touchpad ve LED davranışı
+                  Masaüstü sıcaklık bildirimleri ve Uniwill EC donanım kontrolleri
                 </p>
               </div>
+
+              <ThermalAlertsPanel
+                config={thermalConfig}
+                accent={accent}
+                onChange={updateThermalConfig}
+                onTest={triggerTestNotification}
+              />
 
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                 <SpringToggle

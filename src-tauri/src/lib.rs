@@ -1,7 +1,12 @@
+mod audio;
 mod effects;
 mod hardware;
+mod power;
+mod thermal;
 
+use audio::AudioReactiveState;
 use hardware::{ControlsState, CpuStatTracker, LightingConfig, Telemetry};
+use power::{PowerLiveStatus, PowerProfile, PowerProfilesStore};
 use std::io::Write;
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::PathBuf;
@@ -9,6 +14,7 @@ use std::sync::{Arc, Mutex};
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{Manager, State, WindowEvent};
+use thermal::ThermalAlertConfig;
 use tokio::sync::RwLock;
 
 fn single_instance_socket_path() -> PathBuf {
@@ -30,6 +36,9 @@ fn show_main_window(app: &tauri::AppHandle) {
 struct AppState {
     cpu_tracker: Mutex<CpuStatTracker>,
     lighting: Arc<RwLock<LightingConfig>>,
+    audio: Arc<AudioReactiveState>,
+    thermal: Arc<RwLock<ThermalAlertConfig>>,
+    power_store: Mutex<PowerProfilesStore>,
 }
 
 #[tauri::command]
@@ -86,6 +95,111 @@ fn set_charge_type(mode: String) -> Result<(), String> {
     hardware::write_charge_type(&mode)
 }
 
+#[tauri::command]
+fn get_audio_level(state: State<'_, AppState>) -> f32 {
+    state.audio.get_level()
+}
+
+#[tauri::command]
+async fn get_thermal_config(state: State<'_, AppState>) -> Result<ThermalAlertConfig, String> {
+    Ok(state.thermal.read().await.clone())
+}
+
+#[tauri::command]
+async fn set_thermal_config(
+    config: ThermalAlertConfig,
+    state: State<'_, AppState>,
+) -> Result<ThermalAlertConfig, String> {
+    thermal::save_config(&config);
+    let mut lock = state.thermal.write().await;
+    *lock = config.clone();
+    Ok(config)
+}
+
+#[tauri::command]
+fn test_thermal_notification() -> Result<(), String> {
+    thermal::send_desktop_notification(
+        "🔥 Thunderobot Termal Test",
+        "Masaüstü termal uyarı sistemi aktif! CPU/GPU eşiği geçerse buradan anında bildirim alacaksın.",
+        false,
+    )
+}
+
+#[tauri::command]
+fn get_power_profiles(state: State<'_, AppState>) -> PowerProfilesStore {
+    state.power_store.lock().unwrap().clone()
+}
+
+#[tauri::command]
+fn get_power_live_status() -> PowerLiveStatus {
+    power::read_live_status()
+}
+
+#[tauri::command]
+fn save_power_profile(
+    profile: PowerProfile,
+    state: State<'_, AppState>,
+) -> Result<PowerProfilesStore, String> {
+    let mut store = state.power_store.lock().unwrap();
+    if let Some(existing) = store.profiles.iter_mut().find(|p| p.id == profile.id) {
+        *existing = profile;
+    } else {
+        store.profiles.push(profile);
+    }
+    power::save_store(&store);
+    Ok(store.clone())
+}
+
+#[tauri::command]
+fn delete_power_profile(
+    id: String,
+    state: State<'_, AppState>,
+) -> Result<PowerProfilesStore, String> {
+    let mut store = state.power_store.lock().unwrap();
+    if let Some(p) = store.profiles.iter().find(|p| p.id == id) {
+        if p.builtin {
+            return Err("Varsayılan profiller silinemez (düzenleyebilirsin)".to_string());
+        }
+    }
+    store.profiles.retain(|p| p.id != id);
+    if store.active_profile_id.as_deref() == Some(id.as_str()) {
+        store.active_profile_id = store.profiles.first().map(|p| p.id.clone());
+    }
+    power::save_store(&store);
+    Ok(store.clone())
+}
+
+#[tauri::command]
+async fn apply_power_profile(
+    id: String,
+    state: State<'_, AppState>,
+) -> Result<PowerProfilesStore, String> {
+    let profile = {
+        let store = state.power_store.lock().unwrap();
+        store
+            .profiles
+            .iter()
+            .find(|p| p.id == id)
+            .cloned()
+            .ok_or_else(|| format!("Profil bulunamadı: {id}"))?
+    };
+
+    power::apply_profile(&profile)?;
+
+    if let Some(ef) = &profile.rgb_effect {
+        if !ef.is_empty() && ef != "keep" {
+            let mut lock = state.lighting.write().await;
+            lock.kbd_effect = ef.clone();
+            hardware::save_lighting_config(&lock);
+        }
+    }
+
+    let mut store = state.power_store.lock().unwrap();
+    store.active_profile_id = Some(profile.id);
+    power::save_store(&store);
+    Ok(store.clone())
+}
+
 fn toggle_main_window(app: &tauri::AppHandle) {
     if let Some(win) = app.get_webview_window("main") {
         if win.is_visible().unwrap_or(false) {
@@ -125,7 +239,14 @@ pub fn run() {
     let start_minimized = std::env::args().any(|a| a == "--minimized");
     let initial_lighting = hardware::load_lighting_config();
     let lighting_arc = Arc::new(RwLock::new(initial_lighting));
-    let engine_arc = lighting_arc.clone();
+    let audio_arc = Arc::new(AudioReactiveState::default());
+    let thermal_arc = Arc::new(RwLock::new(thermal::load_config()));
+    let power_store = power::load_store();
+
+    let engine_lighting_arc = lighting_arc.clone();
+    let engine_audio_arc = audio_arc.clone();
+    let monitor_audio_arc = audio_arc.clone();
+    let monitor_thermal_arc = thermal_arc.clone();
     let tray_lighting_arc = lighting_arc.clone();
     let quit_sock_path = sock_path.clone();
 
@@ -133,6 +254,9 @@ pub fn run() {
         .manage(AppState {
             cpu_tracker: Mutex::new(CpuStatTracker::default()),
             lighting: lighting_arc,
+            audio: audio_arc,
+            thermal: thermal_arc,
+            power_store: Mutex::new(power_store),
         })
         .setup(move |app| {
             // Listen for secondary launch attempts and bring existing window to front
@@ -146,9 +270,13 @@ pub fn run() {
                 });
             }
 
-            // Start background RGB effect engine
+            // Start PipeWire audio monitor (idle/0% CPU unless audio_reactive is selected)
+            audio::spawn_audio_monitor(monitor_audio_arc);
+
+            // Start background RGB effect engine + thermal alert monitor
             tauri::async_runtime::spawn(async move {
-                effects::spawn_effect_engine(engine_arc);
+                effects::spawn_effect_engine(engine_lighting_arc, engine_audio_arc);
+                thermal::spawn_thermal_monitor(monitor_thermal_arc);
             });
 
             if start_minimized {
@@ -165,6 +293,7 @@ pub fn run() {
             let ef_rainbow = MenuItem::with_id(app, "ef_rainbow", "RGB: Gökkuşağı", true, None::<&str>)?;
             let ef_pulse = MenuItem::with_id(app, "ef_cyber_pulse", "RGB: Cyber Pulse", true, None::<&str>)?;
             let ef_temp = MenuItem::with_id(app, "ef_temp_reactive", "RGB: Termal Tepki", true, None::<&str>)?;
+            let ef_audio = MenuItem::with_id(app, "ef_audio_reactive", "RGB: Müzik Reaktif (PipeWire)", true, None::<&str>)?;
             let sep2 = PredefinedMenuItem::separator(app)?;
             let quit_i = MenuItem::with_id(app, "quit", "Çıkış", true, None::<&str>)?;
 
@@ -178,6 +307,7 @@ pub fn run() {
                     &ef_rainbow,
                     &ef_pulse,
                     &ef_temp,
+                    &ef_audio,
                     &sep2,
                     &quit_i,
                 ],
@@ -194,6 +324,7 @@ pub fn run() {
                     "ef_rainbow" => switch_effect_from_tray(tray_lighting_arc.clone(), "rainbow"),
                     "ef_cyber_pulse" => switch_effect_from_tray(tray_lighting_arc.clone(), "cyber_pulse"),
                     "ef_temp_reactive" => switch_effect_from_tray(tray_lighting_arc.clone(), "temp_reactive"),
+                    "ef_audio_reactive" => switch_effect_from_tray(tray_lighting_arc.clone(), "audio_reactive"),
                     "quit" => {
                         let _ = std::fs::remove_file(&quit_sock_path);
                         app.exit(0);
@@ -232,6 +363,15 @@ pub fn run() {
             set_lighting,
             set_control,
             set_charge_type,
+            get_audio_level,
+            get_thermal_config,
+            set_thermal_config,
+            test_thermal_notification,
+            get_power_profiles,
+            get_power_live_status,
+            save_power_profile,
+            delete_power_profile,
+            apply_power_profile,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

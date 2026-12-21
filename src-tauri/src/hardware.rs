@@ -169,6 +169,26 @@ pub fn read_cpu_temp_uniwill() -> f32 {
     0.0
 }
 
+pub fn read_gpu_temp_fast() -> f32 {
+    if let Some(hwmon) = find_uniwill_hwmon() {
+        let raw = read_u32(hwmon.join("temp2_input"));
+        if raw > 0 {
+            return raw as f32 / 1000.0;
+        }
+    }
+    let out = Command::new("nvidia-smi")
+        .args(["--query-gpu=temperature.gpu", "--format=csv,noheader,nounits"])
+        .output();
+    if let Ok(o) = out {
+        if o.status.success() {
+            if let Ok(t) = String::from_utf8_lossy(&o.stdout).trim().parse::<f32>() {
+                return t;
+            }
+        }
+    }
+    0.0
+}
+
 fn read_cpu_freq_mhz() -> u32 {
     if let Some(s) = read_trim("/sys/devices/system/cpu/cpu0/cpufreq/scaling_cur_freq") {
         if let Ok(khz) = s.parse::<u32>() {

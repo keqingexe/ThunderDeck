@@ -37,7 +37,48 @@ export type RgbEffect =
   | "breathing"
   | "rainbow"
   | "cyber_pulse"
-  | "temp_reactive";
+  | "temp_reactive"
+  | "audio_reactive";
+
+export interface ThermalAlertConfig {
+  enabled: boolean;
+  cpu_threshold: number;
+  gpu_threshold: number;
+  cooldown_secs: number;
+}
+
+export interface PowerProfile {
+  id: string;
+  name: string;
+  description: string;
+  builtin: boolean;
+  pl1_watts: number;
+  pl2_watts: number;
+  governor: string;
+  epp: string;
+  turbo_boost: boolean;
+  max_perf_pct: number;
+  ctgp_offset: number;
+  charge_type: string | null;
+  rgb_effect: string | null;
+}
+
+export interface PowerProfilesStore {
+  active_profile_id: string | null;
+  profiles: PowerProfile[];
+}
+
+export interface PowerLiveStatus {
+  pl1_watts: number;
+  pl2_watts: number;
+  governor: string;
+  epp: string;
+  turbo_boost: boolean;
+  max_perf_pct: number;
+  available_governors: string[];
+  available_epps: string[];
+  has_power_permission: boolean;
+}
 
 export interface LightingConfig {
   kbd_r: number;

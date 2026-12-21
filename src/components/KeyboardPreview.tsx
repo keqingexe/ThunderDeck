@@ -5,6 +5,7 @@ import { LightingConfig, rgbToHex } from "../types";
 interface KeyboardPreviewProps {
   config: LightingConfig;
   cpuTemp: number;
+  audioLevel?: number;
 }
 
 const ROWS = [
@@ -32,11 +33,12 @@ function hslToRgb(h: number): [number, number, number] {
 export const KeyboardPreview: React.FC<KeyboardPreviewProps> = ({
   config,
   cpuTemp,
+  audioLevel = 0,
 }) => {
   const [tick, setTick] = useState(0);
 
   useEffect(() => {
-    if (config.kbd_effect === "static") return;
+    if (config.kbd_effect === "static" || config.kbd_effect === "audio_reactive") return;
     const id = setInterval(() => {
       setTick((t) => (t + config.kbd_speed * 2.5) % 3600);
     }, 50);
@@ -69,6 +71,14 @@ export const KeyboardPreview: React.FC<KeyboardPreviewProps> = ({
     } else {
       [r, g, b] = [239, 35, 60];
     }
+  } else if (config.kbd_effect === "audio_reactive") {
+    const sens = 0.55 + config.kbd_speed * 0.14;
+    const beat = Math.min(1, audioLevel * sens);
+    const mix = Math.pow(beat, 1.35);
+    r = Math.round(config.kbd_r + (config.kbd_secondary_r - config.kbd_r) * mix);
+    g = Math.round(config.kbd_g + (config.kbd_secondary_g - config.kbd_g) * mix);
+    b = Math.round(config.kbd_b + (config.kbd_secondary_b - config.kbd_b) * mix);
+    intensity *= 0.14 + 0.86 * beat;
   }
 
   const activeHex = rgbToHex(r, g, b);

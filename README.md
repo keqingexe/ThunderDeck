@@ -12,8 +12,10 @@ Biraz kurcalayınca olayın şu olduğu ortaya çıktı:
 ## Neler Yapabiliyor?
 
 - **Canlı Telemetri:** CPU (i7-14700HX) ve GPU (RTX 5060) sıcaklık, kullanım, frekans/watt bilgisi ve çift fan RPM + PWM takibi.
-- **Klavye RGB & Efekt Motoru:** Rust tarafında arka planda çalışan efekt motoru ile Sabit Renk, Nefes Alma, Gökkuşağı, Cyber Pulse (çift renk) ve Termal Tepki (CPU ısısına göre renk değişimi). HEX kod girişi, hazır renkler ve parlaklık (0–4) ayarı var.
-- **System Tray (Arka Plan):** Pencereyi kapattığında uygulama kapanmıyor, tray'e gizleniyor; böylece gökkuşağı / nefes alma gibi efektler kesilmeden çalışmaya devam ediyor. `--minimized` ile direkt tray'de başlatılabiliyor.
+- **Klavye RGB & Efekt Motoru:** Rust tarafında arka planda çalışan efekt motoru ile Sabit Renk, Nefes Alma, Gökkuşağı, Cyber Pulse (çift renk), Termal Tepki (CPU ısısına göre renk değişimi) ve **PipeWire Müzik Reaktif** (çalan müziğin bas ritmine göre klavye ışığı). HEX kod girişi, hazır renkler ve parlaklık (0–4) ayarı var.
+- **Özel Güç Profilleri:** Intel RAPL (PL1 / PL2 TDP watt), CPU Governor, EPP, Intel Turbo Boost, Max Perf % ve NVIDIA GPU cTGP offset ayarlarıyla kendi güç profillerini oluşturup kaydedebiliyor ve tek tıkla uygulayabiliyorsun (istersen profile özel pil modu ve RGB efekti de bağlayabiliyorsun).
+- **Termal Uyarılar:** CPU veya GPU belirlediğin sıcaklık eşiğini (varsayılan 90°C / 88°C) geçerse `notify-send` ile masaüstü uyarısı gönderiyor.
+- **System Tray & Boot/SDDM Daemon:** Pencereyi kapattığında uygulama tray'e gizleniyor ve tek örnek (single-instance) kilidiyle ikinci kez açıldığında mevcut pencereyi öne getiriyor. `install-udev.sh` ayrıca `thunderobot-rgb.service` kurarak daha SDDM giriş ekranında bile RGB efektini başlatıyor.
 - **Güç & Pil:** Pil şarj koruma modu (`Standard`, `Long_Life`, `Trickle`), NVIDIA GPU cTGP offset, AC Auto Boot, USB PowerShare.
 - **Sistem Ayarları:** Fn kilidi (`fn_lock`), Super/Windows tuşu kilidi, touchpad kısayolu, uykuda nefes alma LED'i.
 

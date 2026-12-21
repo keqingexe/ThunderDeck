@@ -1,4 +1,6 @@
+use crate::audio::AudioReactiveState;
 use crate::hardware::{self, LightingConfig};
+use std::sync::atomic::Ordering;
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::sync::RwLock;
@@ -39,7 +41,10 @@ fn temp_to_rgb(temp: f32) -> (u8, u8, u8) {
     }
 }
 
-pub fn spawn_effect_engine(lighting_state: Arc<RwLock<LightingConfig>>) {
+pub fn spawn_effect_engine(
+    lighting_state: Arc<RwLock<LightingConfig>>,
+    audio_state: Arc<AudioReactiveState>,
+) {
     tokio::spawn(async move {
         let mut phase: f32 = 0.0;
         let mut last_static_sig: Option<(u8, u8, u8, u8)> = None;
@@ -47,6 +52,8 @@ pub fn spawn_effect_engine(lighting_state: Arc<RwLock<LightingConfig>>) {
         loop {
             let cfg = lighting_state.read().await.clone();
             let speed_mult = (cfg.kbd_speed.clamp(1, 10) as f32) * 0.28;
+            let is_audio = cfg.kbd_effect == "audio_reactive";
+            audio_state.active.store(is_audio, Ordering::Relaxed);
 
             match cfg.kbd_effect.as_str() {
                 "static" => {
@@ -95,6 +102,22 @@ pub fn spawn_effect_engine(lighting_state: Arc<RwLock<LightingConfig>>) {
                     let (r, g, b) = temp_to_rgb(temp);
                     let _ = hardware::write_kbd_rgb(r, g, b, cfg.kbd_brightness);
                     tokio::time::sleep(Duration::from_millis(400)).await;
+                }
+                "audio_reactive" => {
+                    last_static_sig = None;
+                    let raw = audio_state.get_level();
+                    let sensitivity = 0.55 + (cfg.kbd_speed.clamp(1, 10) as f32) * 0.14;
+                    let beat = (raw * sensitivity).clamp(0.0, 1.0);
+                    let intensity = 0.10 + 0.90 * beat;
+                    let mix = beat.powf(1.35);
+                    let base_r = lerp(cfg.kbd_r as f32, cfg.kbd_secondary_r as f32, mix) as f32;
+                    let base_g = lerp(cfg.kbd_g as f32, cfg.kbd_secondary_g as f32, mix) as f32;
+                    let base_b = lerp(cfg.kbd_b as f32, cfg.kbd_secondary_b as f32, mix) as f32;
+                    let r = (base_r * intensity).round() as u8;
+                    let g = (base_g * intensity).round() as u8;
+                    let b = (base_b * intensity).round() as u8;
+                    let _ = hardware::write_kbd_rgb(r, g, b, cfg.kbd_brightness);
+                    tokio::time::sleep(Duration::from_millis(33)).await;
                 }
                 _ => {
                     tokio::time::sleep(Duration::from_millis(150)).await;
@@ -153,7 +176,7 @@ pub fn run_headless_daemon(config_override: Option<String>) {
                 }
                 std::thread::sleep(Duration::from_millis(500));
             }
-            "breathing" => {
+            "breathing" | "audio_reactive" => {
                 last_static_sig = None;
                 phase = (phase + 0.045 * speed_mult) % (std::f32::consts::TAU);
                 let wave = 0.14 + 0.86 * (0.5 * (1.0 + phase.sin()));
