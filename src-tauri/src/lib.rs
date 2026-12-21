@@ -106,6 +106,10 @@ fn switch_effect_from_tray(lighting: Arc<RwLock<LightingConfig>>, effect: &'stat
     });
 }
 
+pub fn run_daemon(config_override: Option<String>) {
+    effects::run_headless_daemon(config_override);
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let sock_path = single_instance_socket_path();

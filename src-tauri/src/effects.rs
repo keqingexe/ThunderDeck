@@ -103,3 +103,93 @@ pub fn spawn_effect_engine(lighting_state: Arc<RwLock<LightingConfig>>) {
         }
     });
 }
+
+fn gui_is_running() -> bool {
+    if let Ok(entries) = std::fs::read_dir("/run/user") {
+        for entry in entries.flatten() {
+            let sock = entry.path().join("thunderobot-cc.sock");
+            if sock.exists() {
+                return true;
+            }
+        }
+    }
+    std::path::Path::new("/tmp/thunderobot-cc.sock").exists()
+}
+
+pub fn run_headless_daemon(config_override: Option<String>) {
+    let cfg_path = config_override
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(hardware::config_path);
+
+    let mut phase: f32 = 0.0;
+    let mut last_static_sig: Option<(u8, u8, u8, u8)> = None;
+
+    loop {
+        // Yield LED control automatically while the GUI tray app is running
+        if gui_is_running() {
+            last_static_sig = None;
+            std::thread::sleep(Duration::from_millis(800));
+            continue;
+        }
+
+        let cfg = std::fs::read_to_string(&cfg_path)
+            .ok()
+            .and_then(|raw| serde_json::from_str::<LightingConfig>(&raw).ok())
+            .unwrap_or_default();
+
+        let speed_mult = (cfg.kbd_speed.clamp(1, 10) as f32) * 0.28;
+
+        match cfg.kbd_effect.as_str() {
+            "static" => {
+                let sig = (cfg.kbd_r, cfg.kbd_g, cfg.kbd_b, cfg.kbd_brightness);
+                if last_static_sig != Some(sig) {
+                    let _ = hardware::write_kbd_rgb(
+                        cfg.kbd_r,
+                        cfg.kbd_g,
+                        cfg.kbd_b,
+                        cfg.kbd_brightness,
+                    );
+                    last_static_sig = Some(sig);
+                }
+                std::thread::sleep(Duration::from_millis(500));
+            }
+            "breathing" => {
+                last_static_sig = None;
+                phase = (phase + 0.045 * speed_mult) % (std::f32::consts::TAU);
+                let wave = 0.14 + 0.86 * (0.5 * (1.0 + phase.sin()));
+                let r = (cfg.kbd_r as f32 * wave).round() as u8;
+                let g = (cfg.kbd_g as f32 * wave).round() as u8;
+                let b = (cfg.kbd_b as f32 * wave).round() as u8;
+                let _ = hardware::write_kbd_rgb(r, g, b, cfg.kbd_brightness);
+                std::thread::sleep(Duration::from_millis(55));
+            }
+            "rainbow" => {
+                last_static_sig = None;
+                phase = (phase + 2.4 * speed_mult) % 360.0;
+                let (r, g, b) = hsv_to_rgb(phase, 0.92, 1.0);
+                let _ = hardware::write_kbd_rgb(r, g, b, cfg.kbd_brightness);
+                std::thread::sleep(Duration::from_millis(55));
+            }
+            "cyber_pulse" => {
+                last_static_sig = None;
+                phase = (phase + 0.05 * speed_mult) % (std::f32::consts::TAU);
+                let t = 0.5 * (1.0 + phase.sin());
+                let r = lerp(cfg.kbd_r as f32, cfg.kbd_secondary_r as f32, t);
+                let g = lerp(cfg.kbd_g as f32, cfg.kbd_secondary_g as f32, t);
+                let b = lerp(cfg.kbd_b as f32, cfg.kbd_secondary_b as f32, t);
+                let _ = hardware::write_kbd_rgb(r, g, b, cfg.kbd_brightness);
+                std::thread::sleep(Duration::from_millis(55));
+            }
+            "temp_reactive" => {
+                last_static_sig = None;
+                let temp = hardware::read_cpu_temp_uniwill();
+                let (r, g, b) = temp_to_rgb(temp);
+                let _ = hardware::write_kbd_rgb(r, g, b, cfg.kbd_brightness);
+                std::thread::sleep(Duration::from_millis(400));
+            }
+            _ => {
+                std::thread::sleep(Duration::from_millis(300));
+            }
+        }
+    }
+}
