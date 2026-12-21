@@ -505,23 +505,22 @@ pub fn write_kbd_rgb(r255: u8, g255: u8, b255: u8, brightness: u8) -> Result<(),
     let prev_b = LAST_KBD_RGB[2].load(Ordering::Relaxed);
     let prev_bri = LAST_KBD_BRI.load(Ordering::Relaxed);
 
+    // Skip both writes completely if the quantized hardware value didn't change
+    if prev_r == r && prev_g == g && prev_b == b && prev_bri == bri {
+        return Ok(());
+    }
+
     let p = Path::new(KBD_LED_DIR);
+    fs::write(p.join("multi_intensity"), format!("{r} {g} {b}"))
+        .map_err(|e| format!("Klavye RGB yazılamadı (udev izni gerekli): {e}"))?;
+    // Linux led_classdev_mc commits multi_intensity when brightness is written
+    fs::write(p.join("brightness"), format!("{bri}"))
+        .map_err(|e| format!("Klavye parlaklığı yazılamadı: {e}"))?;
 
-    // Only write multi_intensity if the 0..50 quantized value actually changed (reduces EC flicker)
-    if prev_r != r || prev_g != g || prev_b != b {
-        fs::write(p.join("multi_intensity"), format!("{r} {g} {b}"))
-            .map_err(|e| format!("Klavye RGB yazılamadı (udev izni gerekli): {e}"))?;
-        LAST_KBD_RGB[0].store(r, Ordering::Relaxed);
-        LAST_KBD_RGB[1].store(g, Ordering::Relaxed);
-        LAST_KBD_RGB[2].store(b, Ordering::Relaxed);
-    }
-
-    // Only write brightness when it changes — redundant brightness writes cause visible flicker on Uniwill EC
-    if prev_bri != bri {
-        fs::write(p.join("brightness"), format!("{bri}"))
-            .map_err(|e| format!("Klavye parlaklığı yazılamadı: {e}"))?;
-        LAST_KBD_BRI.store(bri, Ordering::Relaxed);
-    }
+    LAST_KBD_RGB[0].store(r, Ordering::Relaxed);
+    LAST_KBD_RGB[1].store(g, Ordering::Relaxed);
+    LAST_KBD_RGB[2].store(b, Ordering::Relaxed);
+    LAST_KBD_BRI.store(bri, Ordering::Relaxed);
     Ok(())
 }
 

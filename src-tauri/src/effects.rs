@@ -58,9 +58,9 @@ pub fn spawn_effect_engine(
         let mut smooth_g: f32 = 245.0;
         let mut smooth_b: f32 = 227.0;
 
-        // ~18ms (~55 FPS) target with phase steps scaled from the old 55ms loop
-        const FRAME_MS: u64 = 18;
-        const DT_SCALE: f32 = 18.0 / 55.0;
+        // ~33ms (~30 FPS) paced cleanly for Uniwill EC's async queue
+        const FRAME_MS: u64 = 33;
+        const DT_SCALE: f32 = 33.0 / 55.0;
 
         let apply_smoothed = |sr: &mut f32,
                               sg: &mut f32,
@@ -316,8 +316,8 @@ pub fn run_headless_daemon(config_override: Option<String>) {
 
     let mut phase: f32 = 0.0;
     let mut last_static_sig: Option<(u8, u8, u8, u8)> = None;
-    const DAEMON_FRAME_MS: u64 = 18;
-    const DAEMON_DT_SCALE: f32 = 18.0 / 55.0;
+    const DAEMON_FRAME_MS: u64 = 33;
+    const DAEMON_DT_SCALE: f32 = 33.0 / 55.0;
 
     loop {
         // Yield LED control automatically while the GUI tray app is running
