@@ -488,18 +488,48 @@ pub fn read_controls() -> ControlsState {
     }
 }
 
+use std::sync::atomic::{AtomicU8, Ordering};
+
+static LAST_KBD_BRI: AtomicU8 = AtomicU8::new(255);
+static LAST_KBD_RGB: [AtomicU8; 3] = [AtomicU8::new(255), AtomicU8::new(255), AtomicU8::new(255)];
+static LAST_STATUS_BRI: AtomicU8 = AtomicU8::new(255);
+
 pub fn write_kbd_rgb(r255: u8, g255: u8, b255: u8, brightness: u8) -> Result<(), String> {
     let r = ((r255 as f32 / 255.0) * 50.0).round() as u8;
     let g = ((g255 as f32 / 255.0) * 50.0).round() as u8;
     let b = ((b255 as f32 / 255.0) * 50.0).round() as u8;
     let bri = brightness.min(4);
 
+    let prev_r = LAST_KBD_RGB[0].load(Ordering::Relaxed);
+    let prev_g = LAST_KBD_RGB[1].load(Ordering::Relaxed);
+    let prev_b = LAST_KBD_RGB[2].load(Ordering::Relaxed);
+    let prev_bri = LAST_KBD_BRI.load(Ordering::Relaxed);
+
     let p = Path::new(KBD_LED_DIR);
-    fs::write(p.join("multi_intensity"), format!("{r} {g} {b}"))
-        .map_err(|e| format!("Klavye RGB yazılamadı (udev izni gerekli): {e}"))?;
-    fs::write(p.join("brightness"), format!("{bri}"))
-        .map_err(|e| format!("Klavye parlaklığı yazılamadı: {e}"))?;
+
+    // Only write multi_intensity if the 0..50 quantized value actually changed (reduces EC flicker)
+    if prev_r != r || prev_g != g || prev_b != b {
+        fs::write(p.join("multi_intensity"), format!("{r} {g} {b}"))
+            .map_err(|e| format!("Klavye RGB yazılamadı (udev izni gerekli): {e}"))?;
+        LAST_KBD_RGB[0].store(r, Ordering::Relaxed);
+        LAST_KBD_RGB[1].store(g, Ordering::Relaxed);
+        LAST_KBD_RGB[2].store(b, Ordering::Relaxed);
+    }
+
+    // Only write brightness when it changes — redundant brightness writes cause visible flicker on Uniwill EC
+    if prev_bri != bri {
+        fs::write(p.join("brightness"), format!("{bri}"))
+            .map_err(|e| format!("Klavye parlaklığı yazılamadı: {e}"))?;
+        LAST_KBD_BRI.store(bri, Ordering::Relaxed);
+    }
     Ok(())
+}
+
+pub fn reset_kbd_rgb_cache() {
+    LAST_KBD_BRI.store(255, Ordering::Relaxed);
+    for c in &LAST_KBD_RGB {
+        c.store(255, Ordering::Relaxed);
+    }
 }
 
 pub fn write_status_rgb(r255: u8, g255: u8, b255: u8, brightness: u8) -> Result<(), String> {
@@ -514,8 +544,11 @@ pub fn write_status_rgb(r255: u8, g255: u8, b255: u8, brightness: u8) -> Result<
 
     fs::write(p.join("multi_intensity"), format!("{r} {g} {b}"))
         .map_err(|e| format!("Lightbar RGB yazılamadı: {e}"))?;
-    fs::write(p.join("brightness"), format!("{bri}"))
-        .map_err(|e| format!("Lightbar parlaklığı yazılamadı: {e}"))?;
+    if LAST_STATUS_BRI.load(Ordering::Relaxed) != bri {
+        fs::write(p.join("brightness"), format!("{bri}"))
+            .map_err(|e| format!("Lightbar parlaklığı yazılamadı: {e}"))?;
+        LAST_STATUS_BRI.store(bri, Ordering::Relaxed);
+    }
     Ok(())
 }
 

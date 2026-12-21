@@ -53,6 +53,34 @@ pub fn spawn_effect_engine(
         let mut last_static_sig: Option<(u8, u8, u8, u8)> = None;
         let mut was_idle = false;
 
+        // Float-space exponential smoother for silky transitions (no sudden step jumps)
+        let mut smooth_r: f32 = 66.0;
+        let mut smooth_g: f32 = 245.0;
+        let mut smooth_b: f32 = 227.0;
+
+        // ~18ms (~55 FPS) target with phase steps scaled from the old 55ms loop
+        const FRAME_MS: u64 = 18;
+        const DT_SCALE: f32 = 18.0 / 55.0;
+
+        let apply_smoothed = |sr: &mut f32,
+                              sg: &mut f32,
+                              sb: &mut f32,
+                              tr: f32,
+                              tg: f32,
+                              tb: f32,
+                              alpha: f32,
+                              bri: u8| {
+            *sr += (tr - *sr) * alpha;
+            *sg += (tg - *sg) * alpha;
+            *sb += (tb - *sb) * alpha;
+            let _ = hardware::write_kbd_rgb(
+                sr.round().clamp(0.0, 255.0) as u8,
+                sg.round().clamp(0.0, 255.0) as u8,
+                sb.round().clamp(0.0, 255.0) as u8,
+                bri,
+            );
+        };
+
         loop {
             let cfg = lighting_state.read().await.clone();
             let auto_cfg = auto_config.read().await.clone();
@@ -72,7 +100,6 @@ pub fn spawn_effect_engine(
                     .flash_ticks
                     .store(flash_left - 1, Ordering::Relaxed);
                 last_static_sig = None;
-                // 2 crisp pulses: ON(15..12), OFF(11..8), ON(7..4), OFF(3..0)
                 let on = (flash_left >= 12) || (flash_left >= 4 && flash_left < 8);
                 if on {
                     let _ = hardware::write_kbd_rgb(
@@ -105,13 +132,19 @@ pub fn spawn_effect_engine(
             // Priority 3: Low-Battery (<20% discharging) Red Warning Pulse
             if auto_runtime.low_battery_active.load(Ordering::Relaxed) {
                 last_static_sig = None;
-                phase = (phase + 0.14) % std::f32::consts::TAU;
+                phase = (phase + 0.14 * DT_SCALE) % std::f32::consts::TAU;
                 let wave = 0.12 + 0.88 * (0.5 * (1.0 + phase.sin()));
-                let r = (255.0 * wave).round() as u8;
-                let g = (20.0 * wave).round() as u8;
-                let b = (25.0 * wave).round() as u8;
-                let _ = hardware::write_kbd_rgb(r, g, b, cfg.kbd_brightness.max(2));
-                tokio::time::sleep(Duration::from_millis(55)).await;
+                apply_smoothed(
+                    &mut smooth_r,
+                    &mut smooth_g,
+                    &mut smooth_b,
+                    255.0 * wave,
+                    20.0 * wave,
+                    20.0 * wave,
+                    0.35,
+                    cfg.kbd_brightness.max(2),
+                );
+                tokio::time::sleep(Duration::from_millis(FRAME_MS)).await;
                 continue;
             }
 
@@ -119,6 +152,10 @@ pub fn spawn_effect_engine(
                 "static" => {
                     let sig = (cfg.kbd_r, cfg.kbd_g, cfg.kbd_b, cfg.kbd_brightness);
                     if last_static_sig != Some(sig) {
+                        hardware::reset_kbd_rgb_cache();
+                        smooth_r = cfg.kbd_r as f32;
+                        smooth_g = cfg.kbd_g as f32;
+                        smooth_b = cfg.kbd_b as f32;
                         let _ = hardware::write_kbd_rgb(
                             cfg.kbd_r,
                             cfg.kbd_g,
@@ -131,43 +168,87 @@ pub fn spawn_effect_engine(
                 }
                 "breathing" => {
                     last_static_sig = None;
-                    phase = (phase + 0.045 * speed_mult) % (std::f32::consts::TAU);
-                    let wave = 0.14 + 0.86 * (0.5 * (1.0 + phase.sin()));
-                    let r = (cfg.kbd_r as f32 * wave).round() as u8;
-                    let g = (cfg.kbd_g as f32 * wave).round() as u8;
-                    let b = (cfg.kbd_b as f32 * wave).round() as u8;
-                    let _ = hardware::write_kbd_rgb(r, g, b, cfg.kbd_brightness);
-                    tokio::time::sleep(Duration::from_millis(55)).await;
+                    phase = (phase + 0.045 * speed_mult * DT_SCALE) % (std::f32::consts::TAU);
+                    // Gentle perceptual curve so low-brightness fade stays silky smooth
+                    let raw_wave = 0.5 * (1.0 + phase.sin());
+                    let wave = 0.12 + 0.88 * raw_wave.powf(1.25);
+                    apply_smoothed(
+                        &mut smooth_r,
+                        &mut smooth_g,
+                        &mut smooth_b,
+                        cfg.kbd_r as f32 * wave,
+                        cfg.kbd_g as f32 * wave,
+                        cfg.kbd_b as f32 * wave,
+                        0.40,
+                        cfg.kbd_brightness,
+                    );
+                    tokio::time::sleep(Duration::from_millis(FRAME_MS)).await;
                 }
                 "rainbow" => {
                     last_static_sig = None;
-                    phase = (phase + 2.4 * speed_mult) % 360.0;
+                    phase = (phase + 2.4 * speed_mult * DT_SCALE) % 360.0;
                     let (r, g, b) = hsv_to_rgb(phase, 0.92, 1.0);
-                    let _ = hardware::write_kbd_rgb(r, g, b, cfg.kbd_brightness);
-                    tokio::time::sleep(Duration::from_millis(55)).await;
+                    apply_smoothed(
+                        &mut smooth_r,
+                        &mut smooth_g,
+                        &mut smooth_b,
+                        r as f32,
+                        g as f32,
+                        b as f32,
+                        0.32,
+                        cfg.kbd_brightness,
+                    );
+                    tokio::time::sleep(Duration::from_millis(FRAME_MS)).await;
                 }
                 "cyber_pulse" => {
                     last_static_sig = None;
-                    phase = (phase + 0.05 * speed_mult) % (std::f32::consts::TAU);
+                    phase = (phase + 0.05 * speed_mult * DT_SCALE) % (std::f32::consts::TAU);
                     let t = 0.5 * (1.0 + phase.sin());
-                    let r = lerp(cfg.kbd_r as f32, cfg.kbd_secondary_r as f32, t);
-                    let g = lerp(cfg.kbd_g as f32, cfg.kbd_secondary_g as f32, t);
-                    let b = lerp(cfg.kbd_b as f32, cfg.kbd_secondary_b as f32, t);
-                    let _ = hardware::write_kbd_rgb(r, g, b, cfg.kbd_brightness);
-                    tokio::time::sleep(Duration::from_millis(55)).await;
+                    let tr = cfg.kbd_r as f32 + (cfg.kbd_secondary_r as f32 - cfg.kbd_r as f32) * t;
+                    let tg = cfg.kbd_g as f32 + (cfg.kbd_secondary_g as f32 - cfg.kbd_g as f32) * t;
+                    let tb = cfg.kbd_b as f32 + (cfg.kbd_secondary_b as f32 - cfg.kbd_b as f32) * t;
+                    apply_smoothed(
+                        &mut smooth_r,
+                        &mut smooth_g,
+                        &mut smooth_b,
+                        tr,
+                        tg,
+                        tb,
+                        0.35,
+                        cfg.kbd_brightness,
+                    );
+                    tokio::time::sleep(Duration::from_millis(FRAME_MS)).await;
                 }
                 "temp_reactive" => {
                     last_static_sig = None;
                     let temp = hardware::read_cpu_temp_uniwill();
                     let (r, g, b) = temp_to_rgb(temp);
-                    let _ = hardware::write_kbd_rgb(r, g, b, cfg.kbd_brightness);
-                    tokio::time::sleep(Duration::from_millis(400)).await;
+                    apply_smoothed(
+                        &mut smooth_r,
+                        &mut smooth_g,
+                        &mut smooth_b,
+                        r as f32,
+                        g as f32,
+                        b as f32,
+                        0.18,
+                        cfg.kbd_brightness,
+                    );
+                    tokio::time::sleep(Duration::from_millis(60)).await;
                 }
                 "ambilight" => {
                     last_static_sig = None;
                     let (r, g, b) = *auto_runtime.ambilight_rgb.lock().unwrap();
-                    let _ = hardware::write_kbd_rgb(r, g, b, cfg.kbd_brightness);
-                    tokio::time::sleep(Duration::from_millis(75)).await;
+                    apply_smoothed(
+                        &mut smooth_r,
+                        &mut smooth_g,
+                        &mut smooth_b,
+                        r as f32,
+                        g as f32,
+                        b as f32,
+                        0.22,
+                        cfg.kbd_brightness,
+                    );
+                    tokio::time::sleep(Duration::from_millis(FRAME_MS)).await;
                 }
                 "audio_reactive" | "audio_multiband" => {
                     last_static_sig = None;
@@ -196,11 +277,17 @@ pub fn spawn_effect_engine(
                         base_b = lerp(base_b, auto_cfg.drop_flash_b as f32, d) as f32;
                     }
 
-                    let r = (base_r * intensity).round() as u8;
-                    let g = (base_g * intensity).round() as u8;
-                    let b = (base_b * intensity).round() as u8;
-                    let _ = hardware::write_kbd_rgb(r, g, b, cfg.kbd_brightness);
-                    tokio::time::sleep(Duration::from_millis(25)).await;
+                    apply_smoothed(
+                        &mut smooth_r,
+                        &mut smooth_g,
+                        &mut smooth_b,
+                        base_r * intensity,
+                        base_g * intensity,
+                        base_b * intensity,
+                        0.55,
+                        cfg.kbd_brightness,
+                    );
+                    tokio::time::sleep(Duration::from_millis(FRAME_MS)).await;
                 }
                 _ => {
                     tokio::time::sleep(Duration::from_millis(150)).await;
@@ -229,11 +316,14 @@ pub fn run_headless_daemon(config_override: Option<String>) {
 
     let mut phase: f32 = 0.0;
     let mut last_static_sig: Option<(u8, u8, u8, u8)> = None;
+    const DAEMON_FRAME_MS: u64 = 18;
+    const DAEMON_DT_SCALE: f32 = 18.0 / 55.0;
 
     loop {
         // Yield LED control automatically while the GUI tray app is running
         if gui_is_running() {
             last_static_sig = None;
+            hardware::reset_kbd_rgb_cache();
             std::thread::sleep(Duration::from_millis(800));
             continue;
         }
@@ -249,6 +339,7 @@ pub fn run_headless_daemon(config_override: Option<String>) {
             "static" => {
                 let sig = (cfg.kbd_r, cfg.kbd_g, cfg.kbd_b, cfg.kbd_brightness);
                 if last_static_sig != Some(sig) {
+                    hardware::reset_kbd_rgb_cache();
                     let _ = hardware::write_kbd_rgb(
                         cfg.kbd_r,
                         cfg.kbd_g,
@@ -261,30 +352,30 @@ pub fn run_headless_daemon(config_override: Option<String>) {
             }
             "breathing" | "audio_reactive" | "audio_multiband" | "ambilight" => {
                 last_static_sig = None;
-                phase = (phase + 0.045 * speed_mult) % (std::f32::consts::TAU);
-                let wave = 0.14 + 0.86 * (0.5 * (1.0 + phase.sin()));
+                phase = (phase + 0.045 * speed_mult * DAEMON_DT_SCALE) % (std::f32::consts::TAU);
+                let wave = 0.12 + 0.88 * (0.5 * (1.0 + phase.sin())).powf(1.25);
                 let r = (cfg.kbd_r as f32 * wave).round() as u8;
                 let g = (cfg.kbd_g as f32 * wave).round() as u8;
                 let b = (cfg.kbd_b as f32 * wave).round() as u8;
                 let _ = hardware::write_kbd_rgb(r, g, b, cfg.kbd_brightness);
-                std::thread::sleep(Duration::from_millis(55));
+                std::thread::sleep(Duration::from_millis(DAEMON_FRAME_MS));
             }
             "rainbow" => {
                 last_static_sig = None;
-                phase = (phase + 2.4 * speed_mult) % 360.0;
+                phase = (phase + 2.4 * speed_mult * DAEMON_DT_SCALE) % 360.0;
                 let (r, g, b) = hsv_to_rgb(phase, 0.92, 1.0);
                 let _ = hardware::write_kbd_rgb(r, g, b, cfg.kbd_brightness);
-                std::thread::sleep(Duration::from_millis(55));
+                std::thread::sleep(Duration::from_millis(DAEMON_FRAME_MS));
             }
             "cyber_pulse" => {
                 last_static_sig = None;
-                phase = (phase + 0.05 * speed_mult) % (std::f32::consts::TAU);
+                phase = (phase + 0.05 * speed_mult * DAEMON_DT_SCALE) % (std::f32::consts::TAU);
                 let t = 0.5 * (1.0 + phase.sin());
                 let r = lerp(cfg.kbd_r as f32, cfg.kbd_secondary_r as f32, t);
                 let g = lerp(cfg.kbd_g as f32, cfg.kbd_secondary_g as f32, t);
                 let b = lerp(cfg.kbd_b as f32, cfg.kbd_secondary_b as f32, t);
                 let _ = hardware::write_kbd_rgb(r, g, b, cfg.kbd_brightness);
-                std::thread::sleep(Duration::from_millis(55));
+                std::thread::sleep(Duration::from_millis(DAEMON_FRAME_MS));
             }
             "temp_reactive" => {
                 last_static_sig = None;
