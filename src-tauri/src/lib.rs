@@ -2,6 +2,7 @@ mod audio;
 mod automation;
 mod effects;
 mod hardware;
+mod layer_shell;
 mod monitor;
 mod power;
 mod thermal;
@@ -258,10 +259,8 @@ fn snap_hyprland_hud_position() {
 pub fn set_hud_overlay_visible(app: &tauri::AppHandle, show: bool) -> Result<bool, String> {
     if let Some(win) = app.get_webview_window("hud") {
         if show {
-            apply_hyprland_hud_rules();
             let _ = win.show();
             let _ = win.set_ignore_cursor_events(true);
-            snap_hyprland_hud_position();
         } else {
             let _ = win.hide();
         }
@@ -272,8 +271,7 @@ pub fn set_hud_overlay_visible(app: &tauri::AppHandle, show: bool) -> Result<boo
         return Ok(false);
     }
 
-    apply_hyprland_hud_rules();
-
+    // Build hidden first so gtk-layer-shell can attach OVERLAY + TOP|LEFT before GTK realizes it
     let win = WebviewWindowBuilder::new(app, "hud", WebviewUrl::App("index.html?mode=hud".into()))
         .title("Thunderobot HUD")
         .inner_size(252.0, 142.0)
@@ -287,11 +285,27 @@ pub fn set_hud_overlay_visible(app: &tauri::AppHandle, show: bool) -> Result<boo
         .resizable(false)
         .focused(false)
         .shadow(false)
+        .visible(false)
         .build()
         .map_err(|e| format!("HUD penceresi açılamadı: {e}"))?;
 
+    let mut used_layer_shell = false;
+    if let Ok(gtk_win) = win.gtk_window() {
+        use gtk::prelude::WidgetExt;
+        gtk_win.set_size_request(252, 142);
+        used_layer_shell = layer_shell::configure_hud_as_overlay(&gtk_win);
+    }
+
+    if !used_layer_shell {
+        apply_hyprland_hud_rules();
+    }
+
+    let _ = win.show();
     let _ = win.set_ignore_cursor_events(true);
-    snap_hyprland_hud_position();
+
+    if !used_layer_shell {
+        snap_hyprland_hud_position();
+    }
     Ok(true)
 }
 
