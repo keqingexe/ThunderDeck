@@ -4,9 +4,13 @@ import { AnimatePresence, motion } from "framer-motion";
 import {
   Activity,
   BatteryCharging,
+  Bot,
   Flame,
   Gauge,
+  History,
   Keyboard,
+  Layers,
+  ListTree,
   Music,
   Palette,
   ShieldAlert,
@@ -16,6 +20,9 @@ import {
   Zap,
 } from "lucide-react";
 import {
+  AudioBands,
+  AutomationConfig,
+  AutomationRuntimeStatus,
   COLOR_PRESETS,
   ControlsState,
   hexToRgb,
@@ -33,18 +40,39 @@ import { RadialGauge } from "./components/RadialGauge";
 import { KeyboardPreview } from "./components/KeyboardPreview";
 import { PowerProfilesPanel } from "./components/PowerProfilesPanel";
 import { ThermalAlertsPanel } from "./components/ThermalAlertsPanel";
+import { AutomationTab } from "./components/AutomationTab";
+import { ProcessMonitorTab } from "./components/ProcessMonitorTab";
+import { HistoryTab } from "./components/HistoryTab";
+import { HudOverlay } from "./components/HudOverlay";
 
-type TabId = "dashboard" | "lighting" | "power" | "system";
+type TabId =
+  | "dashboard"
+  | "lighting"
+  | "power"
+  | "automation"
+  | "processes"
+  | "history"
+  | "system";
 
 const DEFAULT_TELEMETRY: Telemetry = {
   cpu_model: "Intel Core i7-14700HX",
   cpu_temp: 52,
   cpu_usage: 14,
   cpu_freq_mhz: 3200,
+  ram_used_mb: 6400,
+  ram_total_mb: 16384,
   gpu_name: "NVIDIA GeForce RTX 5060 Laptop GPU",
   gpu_temp: 46,
   gpu_usage: 8,
   gpu_power_w: 15,
+  gpu_vram_used_mb: 1200,
+  gpu_vram_total_mb: 8151,
+  gpu_clock_mhz: 1800,
+  gpu_mem_clock_mhz: 8000,
+  gpu_pstate: "P8",
+  gpu_power_min_w: 5,
+  gpu_power_max_w: 115,
+  prime_run_available: true,
   fan1_rpm: 2200,
   fan1_pwm_pct: 34,
   fan2_rpm: 2200,
@@ -52,8 +80,12 @@ const DEFAULT_TELEMETRY: Telemetry = {
   battery_percent: 100,
   battery_status: "Full",
   battery_health_pct: 100,
+  battery_power_w: 0,
+  battery_time_remaining_min: null,
   charge_type: "Standard",
   charge_types_available: ["Trickle", "Standard", "Long_Life"],
+  net_rx_kbps: 0,
+  net_tx_kbps: 0,
   driver_loaded: true,
   has_write_permission: true,
 };
@@ -93,8 +125,32 @@ const EFFECTS: { id: RgbEffect; label: string; desc: string }[] = [
   { id: "rainbow", label: "Gökkuşağı", desc: "Akıcı 360° spektrum döngüsü" },
   { id: "cyber_pulse", label: "Cyber Pulse", desc: "İki neon renk arası nabız" },
   { id: "temp_reactive", label: "Termal Tepki", desc: "CPU ısısına göre renk değişimi" },
-  { id: "audio_reactive", label: "Müzik Reaktif", desc: "PipeWire bas ritmine göre ışık" },
+  { id: "ambilight", label: "Ekran Ambilight", desc: "Ekrandaki ortalama renge uyum" },
+  { id: "audio_reactive", label: "Müzik Bas", desc: "PipeWire bas ritmi + beat-drop" },
+  { id: "audio_multiband", label: "Müzik 3-Bant", desc: "Bas Kırmızı • Mid Mor • Tiz Cyan" },
 ];
+
+const DEFAULT_AUTOMATION: AutomationConfig = {
+  notif_flash_enabled: true,
+  notif_flash_r: 66,
+  notif_flash_g: 245,
+  notif_flash_b: 227,
+  low_battery_rgb_enabled: true,
+  low_battery_threshold: 20,
+  idle_off_enabled: false,
+  idle_timeout_secs: 300,
+  game_mode_enabled: true,
+  game_processes: ["cs2", "Cyberpunk2077", "blender", "steam_app_"],
+  game_profile_id: "turbo",
+  normal_profile_id: "balanced",
+  game_rgb_r: 255,
+  game_rgb_g: 34,
+  game_rgb_b: 64,
+  game_rgb_effect: "static",
+  drop_flash_r: 255,
+  drop_flash_g: 210,
+  drop_flash_b: 60,
+};
 
 const DEFAULT_THERMAL: ThermalAlertConfig = {
   enabled: true,
@@ -144,6 +200,13 @@ const SpringToggle: React.FC<{
 );
 
 export default function App() {
+  if (
+    typeof window !== "undefined" &&
+    window.location.search.includes("mode=hud")
+  ) {
+    return <HudOverlay />;
+  }
+
   const [tab, setTab] = useState<TabId>("dashboard");
   const [telemetry, setTelemetry] = useState<Telemetry>(DEFAULT_TELEMETRY);
   const [lighting, setLighting] = useState<LightingConfig>(DEFAULT_LIGHTING);
@@ -152,12 +215,22 @@ export default function App() {
   const [gpuHistory, setGpuHistory] = useState<number[]>([46, 46, 47, 46, 46]);
   const [hexInput, setHexInput] = useState("#42f5e3");
   const [toast, setToast] = useState<{ msg: string; err?: boolean } | null>(null);
-  const [audioLevel, setAudioLevel] = useState(0);
+  const [audioBands, setAudioBands] = useState<AudioBands>({
+    bass: 0,
+    mid: 0,
+    treble: 0,
+    drop_flash: 0,
+  });
   const [thermalConfig, setThermalConfig] =
     useState<ThermalAlertConfig>(DEFAULT_THERMAL);
   const [powerStore, setPowerStore] =
     useState<PowerProfilesStore>(DEFAULT_POWER_STORE);
   const [powerLive, setPowerLive] = useState<PowerLiveStatus | null>(null);
+  const [autoConfig, setAutoConfig] =
+    useState<AutomationConfig>(DEFAULT_AUTOMATION);
+  const [autoStatus, setAutoStatus] =
+    useState<AutomationRuntimeStatus | null>(null);
+  const [hudVisible, setHudVisible] = useState(false);
 
   const accent = rgbToHex(lighting.kbd_r, lighting.kbd_g, lighting.kbd_b);
 
@@ -195,17 +268,40 @@ export default function App() {
     invoke<PowerLiveStatus>("get_power_live_status")
       .then(setPowerLive)
       .catch(() => {});
+
+    invoke<AutomationConfig>("get_automation_config")
+      .then(setAutoConfig)
+      .catch(() => {});
+
+    invoke<boolean>("get_hud_visible")
+      .then(setHudVisible)
+      .catch(() => {});
   }, []);
 
-  // Poll live PipeWire bass level only when audio_reactive is active
+  // Poll automation runtime status (active game, ambilight RGB, idle timer)
   useEffect(() => {
-    if (lighting.kbd_effect !== "audio_reactive") {
-      setAudioLevel(0);
+    const fetchAuto = () => {
+      invoke<AutomationRuntimeStatus>("get_automation_status")
+        .then(setAutoStatus)
+        .catch(() => {});
+    };
+    fetchAuto();
+    const id = setInterval(fetchAuto, 1000);
+    return () => clearInterval(id);
+  }, []);
+
+  // Poll live PipeWire 3-band levels only when an audio effect is active
+  useEffect(() => {
+    if (
+      lighting.kbd_effect !== "audio_reactive" &&
+      lighting.kbd_effect !== "audio_multiband"
+    ) {
+      setAudioBands({ bass: 0, mid: 0, treble: 0, drop_flash: 0 });
       return;
     }
     const id = setInterval(() => {
-      invoke<number>("get_audio_level")
-        .then(setAudioLevel)
+      invoke<AudioBands>("get_audio_bands")
+        .then(setAudioBands)
         .catch(() => {});
     }, 50);
     return () => clearInterval(id);
@@ -336,10 +432,43 @@ export default function App() {
     }
   };
 
+  const updateAutoConfig = async (next: AutomationConfig) => {
+    setAutoConfig(next);
+    try {
+      await invoke("set_automation_config", { config: next });
+    } catch (e) {
+      showToast(String(e), true);
+    }
+  };
+
+  const triggerTestFlash = async () => {
+    try {
+      await invoke("test_notification_flash");
+      showToast("Bildirim flaşı tetiklendi!");
+    } catch (e) {
+      showToast(String(e), true);
+    }
+  };
+
+  const handleToggleHud = async () => {
+    try {
+      const visible = await invoke<boolean>("toggle_hud_overlay", {
+        show: null,
+      });
+      setHudVisible(visible);
+      showToast(visible ? "Oyun HUD sol üst köşede açıldı" : "Oyun HUD kapatıldı");
+    } catch (e) {
+      showToast(String(e), true);
+    }
+  };
+
   const navItems: { id: TabId; label: string; icon: React.ReactNode }[] = [
     { id: "dashboard", label: "Genel Bakış", icon: <Activity size={18} /> },
     { id: "lighting", label: "RGB & Işık", icon: <Palette size={18} /> },
     { id: "power", label: "Güç & Pil", icon: <BatteryCharging size={18} /> },
+    { id: "automation", label: "Otomasyon & HUD", icon: <Bot size={18} /> },
+    { id: "processes", label: "Süreçler & RAM", icon: <ListTree size={18} /> },
+    { id: "history", label: "Kayıt Geçmişi", icon: <History size={18} /> },
     { id: "system", label: "Sistem", icon: <Sliders size={18} /> },
   ];
 
@@ -488,12 +617,35 @@ export default function App() {
                     Canlı Uniwill EC sensörleri, fan hızları ve NVIDIA GPU verileri
                   </p>
                 </div>
-                <div className="flex items-center gap-2 glass-card px-3.5 py-2 rounded-xl text-xs">
-                  <BatteryCharging size={15} style={{ color: accent }} />
-                  <span className="font-semibold text-white">
-                    {telemetry.battery_percent}%
-                  </span>
-                  <span className="text-slate-400">• {telemetry.charge_type}</span>
+                <div className="flex items-center gap-2">
+                  <button
+                    onClick={handleToggleHud}
+                    className="glass-card px-3 py-2 rounded-xl text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
+                    style={{
+                      borderColor: hudVisible ? `${accent}88` : undefined,
+                      color: hudVisible ? accent : "#cbd5e1",
+                    }}
+                  >
+                    <Layers size={14} />
+                    {hudVisible ? "HUD Açık" : "Oyun HUD"}
+                  </button>
+                  <div className="flex items-center gap-2 glass-card px-3.5 py-2 rounded-xl text-xs">
+                    <BatteryCharging size={15} style={{ color: accent }} />
+                    <span className="font-semibold text-white">
+                      {telemetry.battery_percent}%
+                    </span>
+                    {telemetry.battery_power_w > 0.2 && (
+                      <span className="text-cyan-300 font-mono">
+                        {telemetry.battery_power_w.toFixed(1)}W
+                      </span>
+                    )}
+                    {telemetry.battery_time_remaining_min !== null && (
+                      <span className="text-slate-400">
+                        • {Math.floor(telemetry.battery_time_remaining_min / 60)}s{" "}
+                        {telemetry.battery_time_remaining_min % 60}dk
+                      </span>
+                    )}
+                  </div>
                 </div>
               </div>
 
@@ -517,6 +669,54 @@ export default function App() {
                   history={gpuHistory}
                   accent="#a855f7"
                 />
+              </div>
+
+              {/* NVIDIA GPU Extended Telemetry & RAM Strip */}
+              <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+                <div className="glass-card rounded-2xl p-3.5 text-xs">
+                  <div className="text-slate-400">NVIDIA Saat / Bellek</div>
+                  <div className="font-mono font-bold text-purple-300 text-sm mt-0.5">
+                    {telemetry.gpu_clock_mhz} / {telemetry.gpu_mem_clock_mhz} MHz
+                  </div>
+                  <div className="text-[10px] text-slate-500 mt-0.5">
+                    P-State: {telemetry.gpu_pstate} • Max {telemetry.gpu_power_max_w.toFixed(0)}W
+                  </div>
+                </div>
+                <div className="glass-card rounded-2xl p-3.5 text-xs">
+                  <div className="text-slate-400">GPU VRAM Kullanımı</div>
+                  <div className="font-mono font-bold text-pink-300 text-sm mt-0.5">
+                    {(telemetry.gpu_vram_used_mb / 1024).toFixed(2)} /{" "}
+                    {(telemetry.gpu_vram_total_mb / 1024).toFixed(1)} GB
+                  </div>
+                  <div className="text-[10px] text-slate-500 mt-0.5">
+                    Hibrit GPU: {telemetry.prime_run_available ? "prime-run Hazır" : "Standart"}
+                  </div>
+                </div>
+                <div className="glass-card rounded-2xl p-3.5 text-xs">
+                  <div className="text-slate-400">Sistem RAM</div>
+                  <div className="font-mono font-bold text-sky-300 text-sm mt-0.5">
+                    {(telemetry.ram_used_mb / 1024).toFixed(1)} /{" "}
+                    {(telemetry.ram_total_mb / 1024).toFixed(1)} GB
+                  </div>
+                  <div className="text-[10px] text-slate-500 mt-0.5">
+                    Ağ: ↓{telemetry.net_rx_kbps.toFixed(0)} / ↑{telemetry.net_tx_kbps.toFixed(0)} KB/s
+                  </div>
+                </div>
+                <div className="glass-card rounded-2xl p-3.5 text-xs">
+                  <div className="text-slate-400">Pil Gücü & Tahmin</div>
+                  <div className="font-mono font-bold text-emerald-300 text-sm mt-0.5">
+                    {telemetry.battery_power_w > 0.1
+                      ? `${telemetry.battery_power_w.toFixed(1)} W`
+                      : telemetry.battery_status}
+                  </div>
+                  <div className="text-[10px] text-slate-500 mt-0.5">
+                    {telemetry.battery_time_remaining_min !== null
+                      ? `Kalan: ${Math.floor(telemetry.battery_time_remaining_min / 60)} sa ${
+                          telemetry.battery_time_remaining_min % 60
+                        } dk`
+                      : `Mod: ${telemetry.charge_type}`}
+                  </div>
+                </div>
               </div>
 
               {/* Dual Spinning Fan Turbines */}
@@ -658,51 +858,58 @@ export default function App() {
               <KeyboardPreview
                 config={lighting}
                 cpuTemp={telemetry.cpu_temp}
-                audioLevel={audioLevel}
+                audioBands={audioBands}
+                ambilightRgb={autoStatus?.ambilight_rgb}
               />
 
-              {/* Live PipeWire Bass Visualizer when audio_reactive is active */}
-              {lighting.kbd_effect === "audio_reactive" && (
-                <div className="glass-card rounded-2xl p-4 flex items-center justify-between gap-4">
+              {/* Live PipeWire 3-Band Visualizer when audio mode is active */}
+              {(lighting.kbd_effect === "audio_reactive" ||
+                lighting.kbd_effect === "audio_multiband") && (
+                <div className="glass-card rounded-2xl p-4 flex flex-wrap items-center justify-between gap-4">
                   <div className="flex items-center gap-3">
                     <Music size={18} style={{ color: accent }} />
                     <div>
                       <div className="text-xs font-bold text-white">
-                        PipeWire Canlı Bas Algılayıcı
+                        {lighting.kbd_effect === "audio_multiband"
+                          ? "PipeWire 3-Bant Spektrum (Bas • Mid • Tiz + Drop Flaş)"
+                          : "PipeWire Canlı Bas Algılayıcı + Drop Flaş"}
                       </div>
                       <div className="text-[11px] text-slate-400">
-                        Varsayılan ses çıkışının (Spotify, YouTube, oyun) bas ritmini dinliyor
+                        Bas: {Math.round(audioBands.bass * 100)}% • Mid:{" "}
+                        {Math.round(audioBands.mid * 100)}% • Tiz:{" "}
+                        {Math.round(audioBands.treble * 100)}%
                       </div>
                     </div>
                   </div>
-                  <div className="flex items-end gap-1 h-8">
-                    {Array.from({ length: 14 }).map((_, i) => {
-                      const curve = Math.sin(((i + 1) / 15) * Math.PI);
-                      const h = Math.max(
-                        16,
-                        Math.min(100, audioLevel * 125 * (0.55 + curve * 0.65))
-                      );
-                      return (
-                        <div
-                          key={i}
-                          className="w-1.5 rounded-full transition-all duration-75"
-                          style={{
-                            height: `${h}%`,
-                            background: `linear-gradient(to top, ${accent}, ${rgbToHex(
-                              lighting.kbd_secondary_r,
-                              lighting.kbd_secondary_g,
-                              lighting.kbd_secondary_b
-                            )})`,
-                          }}
-                        />
-                      );
-                    })}
+                  <div className="flex items-end gap-1.5 h-9">
+                    {[
+                      { val: audioBands.bass, c: "#ff2a5f" },
+                      { val: audioBands.bass * 0.9, c: "#ff2a5f" },
+                      { val: audioBands.bass * 0.75, c: "#f43f5e" },
+                      { val: audioBands.mid * 0.85, c: "#a855f7" },
+                      { val: audioBands.mid, c: "#a855f7" },
+                      { val: audioBands.mid * 0.9, c: "#c084fc" },
+                      { val: audioBands.treble * 0.85, c: "#22d3ee" },
+                      { val: audioBands.treble, c: "#42f5e3" },
+                      { val: audioBands.treble * 0.9, c: "#42f5e3" },
+                      { val: audioBands.drop_flash, c: "#fbbf24" },
+                    ].map((bar, i) => (
+                      <div
+                        key={i}
+                        className="w-2 rounded-full transition-all duration-75"
+                        style={{
+                          height: `${Math.max(14, Math.min(100, bar.val * 120))}%`,
+                          background: bar.c,
+                          boxShadow: bar.val > 0.3 ? `0 0 8px ${bar.c}` : "none",
+                        }}
+                      />
+                    ))}
                   </div>
                 </div>
               )}
 
               {/* Effect Selector */}
-              <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
                 {EFFECTS.map((ef) => {
                   const active = lighting.kbd_effect === ef.id;
                   return (
@@ -1104,6 +1311,55 @@ export default function App() {
                   }
                 />
               </div>
+            </motion.div>
+          )}
+
+          {tab === "automation" && (
+            <motion.div
+              key="automation"
+              initial={{ opacity: 0, y: 14 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -10 }}
+              transition={{ duration: 0.22 }}
+            >
+              <AutomationTab
+                config={autoConfig}
+                status={autoStatus}
+                profiles={powerStore.profiles}
+                hudVisible={hudVisible}
+                accent={accent}
+                onChange={updateAutoConfig}
+                onTestFlash={triggerTestFlash}
+                onToggleHud={handleToggleHud}
+              />
+            </motion.div>
+          )}
+
+          {tab === "processes" && (
+            <motion.div
+              key="processes"
+              initial={{ opacity: 0, y: 14 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -10 }}
+              transition={{ duration: 0.22 }}
+            >
+              <ProcessMonitorTab
+                telemetry={telemetry}
+                accent={accent}
+                onToast={showToast}
+              />
+            </motion.div>
+          )}
+
+          {tab === "history" && (
+            <motion.div
+              key="history"
+              initial={{ opacity: 0, y: 14 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -10 }}
+              transition={{ duration: 0.22 }}
+            >
+              <HistoryTab accent={accent} onToast={showToast} />
             </motion.div>
           )}
 

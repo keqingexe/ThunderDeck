@@ -2,6 +2,7 @@ use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::time::Instant;
 
 pub const PLATFORM_DIR: &str = "/sys/devices/platform/INOU0000:00";
 pub const KBD_LED_DIR: &str = "/sys/class/leds/uniwill:multicolor:kbd_backlight";
@@ -14,10 +15,20 @@ pub struct Telemetry {
     pub cpu_temp: f32,
     pub cpu_usage: f32,
     pub cpu_freq_mhz: u32,
+    pub ram_used_mb: u64,
+    pub ram_total_mb: u64,
     pub gpu_name: String,
     pub gpu_temp: f32,
     pub gpu_usage: f32,
     pub gpu_power_w: f32,
+    pub gpu_vram_used_mb: u32,
+    pub gpu_vram_total_mb: u32,
+    pub gpu_clock_mhz: u32,
+    pub gpu_mem_clock_mhz: u32,
+    pub gpu_pstate: String,
+    pub gpu_power_min_w: f32,
+    pub gpu_power_max_w: f32,
+    pub prime_run_available: bool,
     pub fan1_rpm: u32,
     pub fan1_pwm_pct: u32,
     pub fan2_rpm: u32,
@@ -25,8 +36,12 @@ pub struct Telemetry {
     pub battery_percent: u32,
     pub battery_status: String,
     pub battery_health_pct: u32,
+    pub battery_power_w: f32,
+    pub battery_time_remaining_min: Option<u32>,
     pub charge_type: String,
     pub charge_types_available: Vec<String>,
+    pub net_rx_kbps: f32,
+    pub net_tx_kbps: f32,
     pub driver_loaded: bool,
     pub has_write_permission: bool,
 }
@@ -88,9 +103,49 @@ pub struct CpuStatTracker {
     prev_total: u64,
     prev_idle: u64,
     cached_model: Option<String>,
+    prev_net_rx: u64,
+    prev_net_tx: u64,
+    prev_net_time: Option<Instant>,
 }
 
 impl CpuStatTracker {
+    pub fn read_net_kbps(&mut self) -> (f32, f32) {
+        let Ok(raw) = fs::read_to_string("/proc/net/dev") else {
+            return (0.0, 0.0);
+        };
+        let mut rx_sum = 0u64;
+        let mut tx_sum = 0u64;
+        for line in raw.lines().skip(2) {
+            let Some((iface, rest)) = line.split_once(':') else {
+                continue;
+            };
+            if iface.trim() == "lo" {
+                continue;
+            }
+            let cols: Vec<&str> = rest.split_whitespace().collect();
+            if cols.len() >= 9 {
+                rx_sum = rx_sum.saturating_add(cols[0].parse::<u64>().unwrap_or(0));
+                tx_sum = tx_sum.saturating_add(cols[8].parse::<u64>().unwrap_or(0));
+            }
+        }
+
+        let (rx_kbps, tx_kbps) = if let Some(prev_t) = self.prev_net_time {
+            let dt = prev_t.elapsed().as_secs_f32().max(0.2);
+            let drx = rx_sum.saturating_sub(self.prev_net_rx) as f32;
+            let dtx = tx_sum.saturating_sub(self.prev_net_tx) as f32;
+            (
+                ((drx / 1024.0) / dt * 10.0).round() / 10.0,
+                ((dtx / 1024.0) / dt * 10.0).round() / 10.0,
+            )
+        } else {
+            (0.0, 0.0)
+        };
+
+        self.prev_net_rx = rx_sum;
+        self.prev_net_tx = tx_sum;
+        self.prev_net_time = Some(Instant::now());
+        (rx_kbps, tx_kbps)
+    }
     pub fn read_usage(&mut self) -> f32 {
         let Ok(content) = fs::read_to_string("/proc/stat") else {
             return 0.0;
@@ -198,10 +253,24 @@ fn read_cpu_freq_mhz() -> u32 {
     0
 }
 
-fn read_nvidia_info() -> (String, f32, f32, f32) {
+struct NvidiaMetrics {
+    name: String,
+    temp: f32,
+    util: f32,
+    power_w: f32,
+    vram_used_mb: u32,
+    vram_total_mb: u32,
+    clock_mhz: u32,
+    mem_clock_mhz: u32,
+    pstate: String,
+    power_min_w: f32,
+    power_max_w: f32,
+}
+
+fn read_nvidia_info() -> NvidiaMetrics {
     let out = Command::new("nvidia-smi")
         .args([
-            "--query-gpu=name,temperature.gpu,utilization.gpu,power.draw",
+            "--query-gpu=name,temperature.gpu,utilization.gpu,power.draw,memory.used,memory.total,clocks.gr,clocks.mem,pstate,power.min_limit,power.max_limit",
             "--format=csv,noheader,nounits",
         ])
         .output();
@@ -211,17 +280,68 @@ fn read_nvidia_info() -> (String, f32, f32, f32) {
             let text = String::from_utf8_lossy(&o.stdout);
             if let Some(line) = text.lines().next() {
                 let parts: Vec<&str> = line.split(',').map(|s| s.trim()).collect();
-                if parts.len() >= 4 {
-                    let name = parts[0].to_string();
-                    let temp = parts[1].parse::<f32>().unwrap_or(0.0);
-                    let util = parts[2].parse::<f32>().unwrap_or(0.0);
-                    let power = parts[3].parse::<f32>().unwrap_or(0.0);
-                    return (name, temp, util, power);
+                if parts.len() >= 11 {
+                    return NvidiaMetrics {
+                        name: parts[0].to_string(),
+                        temp: parts[1].parse::<f32>().unwrap_or(0.0),
+                        util: parts[2].parse::<f32>().unwrap_or(0.0),
+                        power_w: parts[3].parse::<f32>().unwrap_or(0.0),
+                        vram_used_mb: parts[4].parse::<u32>().unwrap_or(0),
+                        vram_total_mb: parts[5].parse::<u32>().unwrap_or(0),
+                        clock_mhz: parts[6].parse::<u32>().unwrap_or(0),
+                        mem_clock_mhz: parts[7].parse::<u32>().unwrap_or(0),
+                        pstate: parts[8].to_string(),
+                        power_min_w: parts[9].parse::<f32>().unwrap_or(0.0),
+                        power_max_w: parts[10].parse::<f32>().unwrap_or(0.0),
+                    };
                 }
             }
         }
     }
-    ("Discrete GPU".to_string(), 0.0, 0.0, 0.0)
+    NvidiaMetrics {
+        name: "Discrete GPU".to_string(),
+        temp: 0.0,
+        util: 0.0,
+        power_w: 0.0,
+        vram_used_mb: 0,
+        vram_total_mb: 0,
+        clock_mhz: 0,
+        mem_clock_mhz: 0,
+        pstate: "N/A".to_string(),
+        power_min_w: 0.0,
+        power_max_w: 0.0,
+    }
+}
+
+fn read_ram_mb() -> (u64, u64) {
+    let Ok(raw) = fs::read_to_string("/proc/meminfo") else {
+        return (0, 0);
+    };
+    let mut total_kb = 0u64;
+    let mut avail_kb = 0u64;
+    for line in raw.lines() {
+        if let Some(rest) = line.strip_prefix("MemTotal:") {
+            total_kb = rest
+                .split_whitespace()
+                .next()
+                .and_then(|s| s.parse::<u64>().ok())
+                .unwrap_or(0);
+        } else if let Some(rest) = line.strip_prefix("MemAvailable:") {
+            avail_kb = rest
+                .split_whitespace()
+                .next()
+                .and_then(|s| s.parse::<u64>().ok())
+                .unwrap_or(0);
+        }
+    }
+    let used_kb = total_kb.saturating_sub(avail_kb);
+    (used_kb / 1024, total_kb / 1024)
+}
+
+pub fn read_battery_quick() -> (u32, String) {
+    let pct = read_u32(Path::new(BAT_DIR).join("capacity"));
+    let status = read_trim(Path::new(BAT_DIR).join("status")).unwrap_or_else(|| "Unknown".into());
+    (pct, status)
 }
 
 fn parse_charge_types(raw: &str) -> (String, Vec<String>) {
@@ -262,17 +382,44 @@ pub fn read_telemetry(cpu_tracker: &mut CpuStatTracker) -> Telemetry {
             (0.0, 0.0, 0, 0, 0, 0)
         };
 
-    let (gpu_name, nv_temp, gpu_usage, gpu_power_w) = read_nvidia_info();
+    let nv = read_nvidia_info();
     let gpu_temp = if gpu_temp_ec > 0.0 {
         gpu_temp_ec
     } else {
-        nv_temp
+        nv.temp
     };
+
+    let (ram_used_mb, ram_total_mb) = read_ram_mb();
+    let (net_rx_kbps, net_tx_kbps) = cpu_tracker.read_net_kbps();
 
     let bat_pct = read_u32(Path::new(BAT_DIR).join("capacity"));
     let bat_status = read_trim(Path::new(BAT_DIR).join("status")).unwrap_or_else(|| "Unknown".into());
     let charge_full = read_u32(Path::new(BAT_DIR).join("charge_full"));
+    let charge_now = read_u32(Path::new(BAT_DIR).join("charge_now"));
     let charge_design = read_u32(Path::new(BAT_DIR).join("charge_full_design"));
+    let current_ua = read_u32(Path::new(BAT_DIR).join("current_now")) as f64;
+    let voltage_uv = read_u32(Path::new(BAT_DIR).join("voltage_now")) as f64;
+
+    let battery_power_w = if current_ua > 0.0 && voltage_uv > 0.0 {
+        (((current_ua * voltage_uv) / 1e12) * 10.0).round() as f32 / 10.0
+    } else {
+        0.0
+    };
+
+    let battery_time_remaining_min = if current_ua > 50_000.0 {
+        if bat_status.eq_ignore_ascii_case("Discharging") {
+            let hours = charge_now as f64 / current_ua;
+            Some((hours * 60.0).round().clamp(1.0, 1440.0) as u32)
+        } else if bat_status.eq_ignore_ascii_case("Charging") && charge_full > charge_now {
+            let hours = (charge_full - charge_now) as f64 / current_ua;
+            Some((hours * 60.0).round().clamp(1.0, 1440.0) as u32)
+        } else {
+            None
+        }
+    } else {
+        None
+    };
+
     let health = if charge_design > 0 {
         ((charge_full as f64 / charge_design as f64) * 100.0).round() as u32
     } else {
@@ -290,10 +437,20 @@ pub fn read_telemetry(cpu_tracker: &mut CpuStatTracker) -> Telemetry {
         cpu_temp,
         cpu_usage: cpu_tracker.read_usage(),
         cpu_freq_mhz: read_cpu_freq_mhz(),
-        gpu_name,
+        ram_used_mb,
+        ram_total_mb,
+        gpu_name: nv.name,
         gpu_temp,
-        gpu_usage,
-        gpu_power_w,
+        gpu_usage: nv.util,
+        gpu_power_w: nv.power_w,
+        gpu_vram_used_mb: nv.vram_used_mb,
+        gpu_vram_total_mb: nv.vram_total_mb,
+        gpu_clock_mhz: nv.clock_mhz,
+        gpu_mem_clock_mhz: nv.mem_clock_mhz,
+        gpu_pstate: nv.pstate,
+        gpu_power_min_w: nv.power_min_w,
+        gpu_power_max_w: nv.power_max_w,
+        prime_run_available: Path::new("/usr/bin/prime-run").exists(),
         fan1_rpm,
         fan1_pwm_pct: (fan1_pwm * 100) / 255,
         fan2_rpm,
@@ -301,8 +458,12 @@ pub fn read_telemetry(cpu_tracker: &mut CpuStatTracker) -> Telemetry {
         battery_percent: bat_pct,
         battery_status: bat_status,
         battery_health_pct: health.min(100),
+        battery_power_w,
+        battery_time_remaining_min,
         charge_type,
         charge_types_available,
+        net_rx_kbps,
+        net_tx_kbps,
         driver_loaded,
         has_write_permission: check_write_permission(),
     }

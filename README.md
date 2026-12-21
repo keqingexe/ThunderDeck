@@ -11,11 +11,19 @@ Biraz kurcalayınca olayın şu olduğu ortaya çıktı:
 
 ## Neler Yapabiliyor?
 
-- **Canlı Telemetri:** CPU (i7-14700HX) ve GPU (RTX 5060) sıcaklık, kullanım, frekans/watt bilgisi ve çift fan RPM + PWM takibi.
-- **Klavye RGB & Efekt Motoru:** Rust tarafında arka planda çalışan efekt motoru ile Sabit Renk, Nefes Alma, Gökkuşağı, Cyber Pulse (çift renk), Termal Tepki (CPU ısısına göre renk değişimi) ve **PipeWire Müzik Reaktif** (çalan müziğin bas ritmine göre klavye ışığı). HEX kod girişi, hazır renkler ve parlaklık (0–4) ayarı var.
-- **Özel Güç Profilleri:** Intel RAPL (PL1 / PL2 TDP watt), CPU Governor, EPP, Intel Turbo Boost, Max Perf % ve NVIDIA GPU cTGP offset ayarlarıyla kendi güç profillerini oluşturup kaydedebiliyor ve tek tıkla uygulayabiliyorsun (istersen profile özel pil modu ve RGB efekti de bağlayabiliyorsun).
+- **Canlı Telemetri & NVIDIA GPU İzleme:** CPU (i7-14700HX) ve GPU (RTX 5060) sıcaklık, kullanım, frekans (GPU/VRAM MHz, P-State), VRAM kullanımı, `prime-run` hibrit GPU durumu, RAM, canlı ağ hızı (↓/↑ KB/s), çift fan RPM + PWM ve canlı pil gücü (Watt) ile kalan süre tahmini.
+- **Klavye RGB & Efekt Motoru:** Sabit Renk, Nefes Alma, Gökkuşağı, Cyber Pulse, Termal Tepki, **Ekran Ambilight (Screen-Sync)** (`grim` ile ekrandaki ortalama renge uyum), **PipeWire Müzik Bas Reaktif** ve **3-Bant Spektrum** (Bas Kırmızı • Mid Mor • Tiz Cyan + özelleştirilebilir Beat-Drop flaşı).
+- **Akıllı Otomasyon & Oyun Modu:**
+  - **Auto Game Mode:** Steam oyunları, CS2, Cyberpunk, Blender veya eklediğin herhangi bir süreç açıldığında otomatik oyun güç profiline + oyun RGB temasına geçer, kapanınca eskiye döner.
+  - **Bildirim Flaşı:** D-Bus üzerinden herhangi bir masaüstü bildirimi geldiğinde klavye seçtiğin renkte 2 kez parlar.
+  - **Düşük Pil Kırmızı Nabız:** Pil belirlediğin eşiğin (%20) altına düşünce kırmızı uyarı nabzı atar.
+  - **Boşta Kalınca Kapat (Idle RGB Off):** Ayarladığın süre boyunca klavye/fare hareketi olmazsa LED'i kapatır, dokununca geri açar.
+- **Oyun İçi Mini HUD Overlay:** Sol üst köşede şeffaf, tıklamayı geçiren, CPU/GPU kullanım + sıcaklık, RAM, VRAM ve Fan RPM gösteren animasyonlu gösterge.
+- **Uygulama & Süreç Kaynak Monitörü:** Hangi uygulamanın kaç MB RAM, % CPU, % GPU, MB VRAM ve Disk I/O tükettiğini sıralayıp görebiliyor ve gerekirse süreci kapatabiliyorsun.
+- **1 Saatlik Isı & Performans Geçmişi:** Oturum boyunca kaydedilen CPU/GPU sıcaklık, GPU Watt ve Fan RPM grafikleri + Max/Ortalama istatistikler.
+- **Özel Güç Profilleri:** Intel RAPL (PL1 / PL2 TDP watt), CPU Governor, EPP, Intel Turbo Boost, Max Perf % ve NVIDIA GPU cTGP offset ayarlarıyla kendi güç profillerini oluşturup kaydedebiliyor ve tek tıkla uygulayabiliyorsun.
 - **Termal Uyarılar:** CPU veya GPU belirlediğin sıcaklık eşiğini (varsayılan 90°C / 88°C) geçerse `notify-send` ile masaüstü uyarısı gönderiyor.
-- **System Tray & Boot/SDDM Daemon:** Pencereyi kapattığında uygulama tray'e gizleniyor ve tek örnek (single-instance) kilidiyle ikinci kez açıldığında mevcut pencereyi öne getiriyor. `install-udev.sh` ayrıca `thunderobot-rgb.service` kurarak daha SDDM giriş ekranında bile RGB efektini başlatıyor.
+- **System Tray & Boot/SDDM Daemon:** Pencereyi kapattığında tray'e gizleniyor, tek örnek (single-instance) kilidiyle çalışıyor ve `thunderobot-rgb.service` sayesinde daha SDDM ekranında RGB efektini başlatıyor.
 - **Güç & Pil:** Pil şarj koruma modu (`Standard`, `Long_Life`, `Trickle`), NVIDIA GPU cTGP offset, AC Auto Boot, USB PowerShare.
 - **Sistem Ayarları:** Fn kilidi (`fn_lock`), Super/Windows tuşu kilidi, touchpad kısayolu, uykuda nefes alma LED'i.
 

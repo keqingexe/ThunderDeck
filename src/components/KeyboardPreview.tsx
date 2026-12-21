@@ -1,11 +1,12 @@
 import React, { useEffect, useState } from "react";
 import { motion } from "framer-motion";
-import { LightingConfig, rgbToHex } from "../types";
+import { AudioBands, LightingConfig, rgbToHex } from "../types";
 
 interface KeyboardPreviewProps {
   config: LightingConfig;
   cpuTemp: number;
-  audioLevel?: number;
+  audioBands?: AudioBands;
+  ambilightRgb?: [number, number, number];
 }
 
 const ROWS = [
@@ -33,12 +34,19 @@ function hslToRgb(h: number): [number, number, number] {
 export const KeyboardPreview: React.FC<KeyboardPreviewProps> = ({
   config,
   cpuTemp,
-  audioLevel = 0,
+  audioBands,
+  ambilightRgb,
 }) => {
   const [tick, setTick] = useState(0);
 
   useEffect(() => {
-    if (config.kbd_effect === "static" || config.kbd_effect === "audio_reactive") return;
+    if (
+      config.kbd_effect === "static" ||
+      config.kbd_effect === "audio_reactive" ||
+      config.kbd_effect === "audio_multiband" ||
+      config.kbd_effect === "ambilight"
+    )
+      return;
     const id = setInterval(() => {
       setTick((t) => (t + config.kbd_speed * 2.5) % 3600);
     }, 50);
@@ -71,14 +79,26 @@ export const KeyboardPreview: React.FC<KeyboardPreviewProps> = ({
     } else {
       [r, g, b] = [239, 35, 60];
     }
+  } else if (config.kbd_effect === "ambilight" && ambilightRgb) {
+    [r, g, b] = ambilightRgb;
   } else if (config.kbd_effect === "audio_reactive") {
+    const bass = audioBands?.bass ?? 0;
     const sens = 0.55 + config.kbd_speed * 0.14;
-    const beat = Math.min(1, audioLevel * sens);
+    const beat = Math.min(1, bass * sens);
     const mix = Math.pow(beat, 1.35);
     r = Math.round(config.kbd_r + (config.kbd_secondary_r - config.kbd_r) * mix);
     g = Math.round(config.kbd_g + (config.kbd_secondary_g - config.kbd_g) * mix);
     b = Math.round(config.kbd_b + (config.kbd_secondary_b - config.kbd_b) * mix);
     intensity *= 0.14 + 0.86 * beat;
+  } else if (config.kbd_effect === "audio_multiband") {
+    const sens = 0.6 + config.kbd_speed * 0.15;
+    const bass = Math.min(1, (audioBands?.bass ?? 0) * sens);
+    const mid = Math.min(1, (audioBands?.mid ?? 0) * sens);
+    const treble = Math.min(1, (audioBands?.treble ?? 0) * sens);
+    r = Math.min(255, Math.round(bass * 255 + mid * 168 + treble * 40));
+    g = Math.min(255, Math.round(bass * 35 + mid * 70 + treble * 245));
+    b = Math.min(255, Math.round(bass * 70 + mid * 255 + treble * 235));
+    intensity *= Math.max(0.16, Math.max(bass, mid, treble));
   }
 
   const activeHex = rgbToHex(r, g, b);

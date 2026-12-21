@@ -1,11 +1,15 @@
 mod audio;
+mod automation;
 mod effects;
 mod hardware;
+mod monitor;
 mod power;
 mod thermal;
 
-use audio::AudioReactiveState;
+use audio::{AudioBands, AudioReactiveState};
+use automation::{AutomationConfig, AutomationRuntime, AutomationRuntimeStatus};
 use hardware::{ControlsState, CpuStatTracker, LightingConfig, Telemetry};
+use monitor::{ProcessMonitor, ProcessSnapshot, SessionHistory, SessionHistoryReport};
 use power::{PowerLiveStatus, PowerProfile, PowerProfilesStore};
 use std::io::Write;
 use std::os::unix::net::{UnixListener, UnixStream};
@@ -13,7 +17,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
-use tauri::{Manager, State, WindowEvent};
+use tauri::{Manager, State, WebviewUrl, WebviewWindowBuilder, WindowEvent};
 use thermal::ThermalAlertConfig;
 use tokio::sync::RwLock;
 
@@ -38,13 +42,32 @@ struct AppState {
     lighting: Arc<RwLock<LightingConfig>>,
     audio: Arc<AudioReactiveState>,
     thermal: Arc<RwLock<ThermalAlertConfig>>,
-    power_store: Mutex<PowerProfilesStore>,
+    power_store: Arc<Mutex<PowerProfilesStore>>,
+    auto_config: Arc<RwLock<AutomationConfig>>,
+    auto_runtime: Arc<AutomationRuntime>,
+    history: Mutex<SessionHistory>,
+    process_monitor: Mutex<ProcessMonitor>,
 }
 
 #[tauri::command]
 fn get_telemetry(state: State<'_, AppState>) -> Telemetry {
-    let mut tracker = state.cpu_tracker.lock().unwrap();
-    hardware::read_telemetry(&mut tracker)
+    let t = {
+        let mut tracker = state.cpu_tracker.lock().unwrap();
+        hardware::read_telemetry(&mut tracker)
+    };
+    if let Ok(mut hist) = state.history.lock() {
+        hist.maybe_record(
+            t.cpu_temp,
+            t.gpu_temp,
+            t.cpu_usage,
+            t.gpu_usage,
+            t.gpu_power_w,
+            t.fan1_rpm,
+            t.fan2_rpm,
+            t.ram_used_mb,
+        );
+    }
+    t
 }
 
 #[tauri::command]
@@ -98,6 +121,105 @@ fn set_charge_type(mode: String) -> Result<(), String> {
 #[tauri::command]
 fn get_audio_level(state: State<'_, AppState>) -> f32 {
     state.audio.get_level()
+}
+
+#[tauri::command]
+fn get_audio_bands(state: State<'_, AppState>) -> AudioBands {
+    state.audio.get_bands()
+}
+
+#[tauri::command]
+async fn get_automation_config(state: State<'_, AppState>) -> Result<AutomationConfig, String> {
+    Ok(state.auto_config.read().await.clone())
+}
+
+#[tauri::command]
+async fn set_automation_config(
+    config: AutomationConfig,
+    state: State<'_, AppState>,
+) -> Result<AutomationConfig, String> {
+    automation::save_config(&config);
+    let mut lock = state.auto_config.write().await;
+    *lock = config.clone();
+    Ok(config)
+}
+
+#[tauri::command]
+async fn get_automation_status(
+    state: State<'_, AppState>,
+) -> Result<AutomationRuntimeStatus, String> {
+    Ok(state.auto_runtime.status().await)
+}
+
+#[tauri::command]
+fn test_notification_flash(state: State<'_, AppState>) {
+    state.auto_runtime.trigger_notification_flash();
+}
+
+#[tauri::command]
+fn get_session_history(state: State<'_, AppState>) -> SessionHistoryReport {
+    state.history.lock().unwrap().report()
+}
+
+#[tauri::command]
+fn clear_session_history(state: State<'_, AppState>) {
+    state.history.lock().unwrap().clear();
+}
+
+#[tauri::command]
+fn get_processes(state: State<'_, AppState>) -> ProcessSnapshot {
+    let (rx, tx) = {
+        let mut tracker = state.cpu_tracker.lock().unwrap();
+        tracker.read_net_kbps()
+    };
+    state.process_monitor.lock().unwrap().snapshot(rx, tx)
+}
+
+#[tauri::command]
+fn kill_process(pid: u32) -> Result<(), String> {
+    monitor::kill_process(pid)
+}
+
+#[tauri::command]
+fn get_hud_visible(app: tauri::AppHandle) -> bool {
+    app.get_webview_window("hud")
+        .and_then(|w| w.is_visible().ok())
+        .unwrap_or(false)
+}
+
+#[tauri::command]
+fn toggle_hud_overlay(app: tauri::AppHandle, show: Option<bool>) -> Result<bool, String> {
+    if let Some(win) = app.get_webview_window("hud") {
+        let target = show.unwrap_or(!win.is_visible().unwrap_or(false));
+        if target {
+            let _ = win.show();
+            let _ = win.set_ignore_cursor_events(true);
+        } else {
+            let _ = win.hide();
+        }
+        return Ok(target);
+    }
+
+    if show == Some(false) {
+        return Ok(false);
+    }
+
+    let win = WebviewWindowBuilder::new(&app, "hud", WebviewUrl::App("index.html?mode=hud".into()))
+        .title("Thunderobot HUD")
+        .inner_size(258.0, 146.0)
+        .position(14.0, 14.0)
+        .decorations(false)
+        .transparent(true)
+        .always_on_top(true)
+        .skip_taskbar(true)
+        .resizable(false)
+        .focused(false)
+        .shadow(false)
+        .build()
+        .map_err(|e| format!("HUD penceresi açılamadı: {e}"))?;
+
+    let _ = win.set_ignore_cursor_events(true);
+    Ok(true)
 }
 
 #[tauri::command]
@@ -241,12 +363,25 @@ pub fn run() {
     let lighting_arc = Arc::new(RwLock::new(initial_lighting));
     let audio_arc = Arc::new(AudioReactiveState::default());
     let thermal_arc = Arc::new(RwLock::new(thermal::load_config()));
-    let power_store = power::load_store();
+    let power_store_arc = Arc::new(Mutex::new(power::load_store()));
+    let auto_config_arc = Arc::new(RwLock::new(automation::load_config()));
+    let auto_runtime_arc = Arc::new(AutomationRuntime::default());
 
     let engine_lighting_arc = lighting_arc.clone();
     let engine_audio_arc = audio_arc.clone();
+    let engine_auto_cfg = auto_config_arc.clone();
+    let engine_auto_rt = auto_runtime_arc.clone();
+
     let monitor_audio_arc = audio_arc.clone();
     let monitor_thermal_arc = thermal_arc.clone();
+    let ambilight_rt = auto_runtime_arc.clone();
+    let notif_cfg = auto_config_arc.clone();
+    let notif_rt = auto_runtime_arc.clone();
+    let watcher_cfg = auto_config_arc.clone();
+    let watcher_rt = auto_runtime_arc.clone();
+    let watcher_light = lighting_arc.clone();
+    let watcher_power = power_store_arc.clone();
+
     let tray_lighting_arc = lighting_arc.clone();
     let quit_sock_path = sock_path.clone();
 
@@ -256,7 +391,11 @@ pub fn run() {
             lighting: lighting_arc,
             audio: audio_arc,
             thermal: thermal_arc,
-            power_store: Mutex::new(power_store),
+            power_store: power_store_arc,
+            auto_config: auto_config_arc,
+            auto_runtime: auto_runtime_arc,
+            history: Mutex::new(SessionHistory::default()),
+            process_monitor: Mutex::new(ProcessMonitor::default()),
         })
         .setup(move |app| {
             // Listen for secondary launch attempts and bring existing window to front
@@ -270,13 +409,26 @@ pub fn run() {
                 });
             }
 
-            // Start PipeWire audio monitor (idle/0% CPU unless audio_reactive is selected)
+            // Start PipeWire audio monitor, Ambilight sampler, and D-Bus notification watcher
             audio::spawn_audio_monitor(monitor_audio_arc);
+            automation::spawn_ambilight_worker(ambilight_rt);
+            automation::spawn_notification_watcher(notif_cfg, notif_rt);
 
-            // Start background RGB effect engine + thermal alert monitor
+            // Start background RGB effect engine + thermal alert monitor + automation watcher
             tauri::async_runtime::spawn(async move {
-                effects::spawn_effect_engine(engine_lighting_arc, engine_audio_arc);
+                effects::spawn_effect_engine(
+                    engine_lighting_arc,
+                    engine_audio_arc,
+                    engine_auto_cfg,
+                    engine_auto_rt,
+                );
                 thermal::spawn_thermal_monitor(monitor_thermal_arc);
+                automation::spawn_automation_watcher(
+                    watcher_cfg,
+                    watcher_rt,
+                    watcher_light,
+                    watcher_power,
+                );
             });
 
             if start_minimized {
@@ -287,13 +439,16 @@ pub fn run() {
 
             // Build System Tray menu
             let show_i = MenuItem::with_id(app, "toggle", "Göster / Gizle", true, None::<&str>)?;
+            let hud_i = MenuItem::with_id(app, "toggle_hud", "Oyun HUD Aç / Kapa", true, None::<&str>)?;
             let sep1 = PredefinedMenuItem::separator(app)?;
             let ef_static = MenuItem::with_id(app, "ef_static", "RGB: Sabit Renk", true, None::<&str>)?;
             let ef_breath = MenuItem::with_id(app, "ef_breathing", "RGB: Nefes Alma", true, None::<&str>)?;
             let ef_rainbow = MenuItem::with_id(app, "ef_rainbow", "RGB: Gökkuşağı", true, None::<&str>)?;
             let ef_pulse = MenuItem::with_id(app, "ef_cyber_pulse", "RGB: Cyber Pulse", true, None::<&str>)?;
             let ef_temp = MenuItem::with_id(app, "ef_temp_reactive", "RGB: Termal Tepki", true, None::<&str>)?;
-            let ef_audio = MenuItem::with_id(app, "ef_audio_reactive", "RGB: Müzik Reaktif (PipeWire)", true, None::<&str>)?;
+            let ef_ambi = MenuItem::with_id(app, "ef_ambilight", "RGB: Ekran Ambilight", true, None::<&str>)?;
+            let ef_audio = MenuItem::with_id(app, "ef_audio_reactive", "RGB: Müzik Bas Reaktif", true, None::<&str>)?;
+            let ef_multi = MenuItem::with_id(app, "ef_audio_multiband", "RGB: Müzik 3-Bant Spektrum", true, None::<&str>)?;
             let sep2 = PredefinedMenuItem::separator(app)?;
             let quit_i = MenuItem::with_id(app, "quit", "Çıkış", true, None::<&str>)?;
 
@@ -301,13 +456,16 @@ pub fn run() {
                 app,
                 &[
                     &show_i,
+                    &hud_i,
                     &sep1,
                     &ef_static,
                     &ef_breath,
                     &ef_rainbow,
                     &ef_pulse,
                     &ef_temp,
+                    &ef_ambi,
                     &ef_audio,
+                    &ef_multi,
                     &sep2,
                     &quit_i,
                 ],
@@ -319,12 +477,17 @@ pub fn run() {
                 .show_menu_on_left_click(false)
                 .on_menu_event(move |app, event| match event.id.as_ref() {
                     "toggle" => toggle_main_window(app),
+                    "toggle_hud" => {
+                        let _ = toggle_hud_overlay(app.clone(), None);
+                    }
                     "ef_static" => switch_effect_from_tray(tray_lighting_arc.clone(), "static"),
                     "ef_breathing" => switch_effect_from_tray(tray_lighting_arc.clone(), "breathing"),
                     "ef_rainbow" => switch_effect_from_tray(tray_lighting_arc.clone(), "rainbow"),
                     "ef_cyber_pulse" => switch_effect_from_tray(tray_lighting_arc.clone(), "cyber_pulse"),
                     "ef_temp_reactive" => switch_effect_from_tray(tray_lighting_arc.clone(), "temp_reactive"),
+                    "ef_ambilight" => switch_effect_from_tray(tray_lighting_arc.clone(), "ambilight"),
                     "ef_audio_reactive" => switch_effect_from_tray(tray_lighting_arc.clone(), "audio_reactive"),
+                    "ef_audio_multiband" => switch_effect_from_tray(tray_lighting_arc.clone(), "audio_multiband"),
                     "quit" => {
                         let _ = std::fs::remove_file(&quit_sock_path);
                         app.exit(0);
@@ -351,9 +514,11 @@ pub fn run() {
         })
         .on_window_event(|window, event| {
             if let WindowEvent::CloseRequested { api, .. } = event {
-                // Keep running in system tray so RGB effects stay alive
-                api.prevent_close();
-                let _ = window.hide();
+                if window.label() == "main" {
+                    // Keep running in system tray so RGB effects stay alive
+                    api.prevent_close();
+                    let _ = window.hide();
+                }
             }
         })
         .invoke_handler(tauri::generate_handler![
@@ -364,6 +529,7 @@ pub fn run() {
             set_control,
             set_charge_type,
             get_audio_level,
+            get_audio_bands,
             get_thermal_config,
             set_thermal_config,
             test_thermal_notification,
@@ -372,6 +538,16 @@ pub fn run() {
             save_power_profile,
             delete_power_profile,
             apply_power_profile,
+            get_automation_config,
+            set_automation_config,
+            get_automation_status,
+            test_notification_flash,
+            get_session_history,
+            clear_session_history,
+            get_processes,
+            kill_process,
+            get_hud_visible,
+            toggle_hud_overlay,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
