@@ -1,35 +1,40 @@
-# Kontrol Panelim (Thunderobot RS / Uniwill Linux)
+# My Control Center (Thunderobot RS / Uniwill on Linux)
 
-CachyOS + Hyprland kullanıyorum. Laptopum Thunderobot RS (i7-14700HX + RTX 5060) ve Linux'ta ne Tuxedo Control Center ne de OpenRGB klavye ışığını veya sensörleri görmüyordu, sadece Windows dualboot tarafında kendi Control Center'ı çalışıyordu.
+[🇹🇷 Türkçe README](README.tr.md)
 
-Biraz kurcalayınca olayın şu olduğu ortaya çıktı:
-- Laptopun kasası Uniwill / TongFang tabanlı (`UNIW0001:00` touchpad, `ABBC0F72-8EA1-11D1-00A0-C90629100000` WMI GUID).
-- Ayrı bir USB HID RGB çipi yok, klavye ışığı ve diğer ayarlar doğrudan WMI/EC üzerinden gidiyor.
-- Güncel Linux kernelinde zaten `uniwill-laptop` sürücüsü dahili geliyor, sadece DMI listesinde `THUNDEROBOT RS` olmadığı için otomatik yüklenmiyor.
+I run CachyOS (Arch-based) with Hyprland (Wayland) on a **Thunderobot RS** (Intel i7-14700HX + RTX 5060). On Linux, neither Tuxedo Control Center nor OpenRGB worked on my laptop — the keyboard backlight, sensors, and hardware controls only worked in the Windows control center.
 
-`sudo modprobe uniwill-laptop force=1` yapınca `/sys/class/leds/uniwill:multicolor:kbd_backlight`, fan/sıcaklık `hwmon` sensörleri, pil koruma modları ve diğer EC ayarları direkt açıldı. Her seferinde terminalden sysfs'e `echo` atmak yerine Rust + Tauri ile kendi Control Center'ımı yazdım.
+After poking around the system, I figured out why:
+- The chassis is Uniwill / TongFang based (`UNIW0001:00` touchpad, `ABBC0F72-8EA1-11D1-00A0-C90629100000` WMI GUID).
+- There is no separate USB HID RGB controller; keyboard/logo RGB and EC features go straight through WMI/ACPI (`INOU0000:00`).
+- Newer Linux kernels already ship the `uniwill-laptop` driver in-tree, it just doesn't auto-load because `THUNDEROBOT RS` isn't in its DMI list yet.
 
-## Neler Yapabiliyor?
+Loading it with `sudo modprobe uniwill-laptop force=1` immediately exposed `/sys/class/leds/uniwill:multicolor:kbd_backlight`, `hwmon` fan/temp sensors, battery charge protection modes, and EC controls. I also extracted the OEM Windows `GCUService.exe` and mapped out its EC registers (documented in [docs/EC_REGISTERS.md](docs/EC_REGISTERS.md)), which let me unlock **real hardware Fan Boost (`0x0751 = 0x40`)** on Linux via `acpi_call`.
 
-- **Canlı Telemetri & NVIDIA GPU İzleme:** CPU (i7-14700HX) ve GPU (RTX 5060) sıcaklık, kullanım, frekans (GPU/VRAM MHz, P-State), VRAM kullanımı, `prime-run` hibrit GPU durumu, RAM, canlı ağ hızı (↓/↑ KB/s), çift fan RPM + PWM ve canlı pil gücü (Watt) ile kalan süre tahmini.
-- **Klavye RGB & Efekt Motoru:** Sabit Renk, Nefes Alma, Gökkuşağı, Cyber Pulse, Termal Tepki, **Ekran Ambilight (Screen-Sync)** (`grim` ile ekrandaki ortalama renge uyum) ve **PipeWire Müzik Bas Pro** (Sub-bass + Kick Punch + özelleştirilebilir Beat-Drop flaşı + her bas vuruşunda renk değiştiren Club Modu).
-- **Akıllı Otomasyon & Oyun Modu:**
-  - **Otomatik Oyun Algılayıcı:** Herhangi bir Steam, Proton, Lutris, Wine, Heroic veya Gamescope oyunu açıldığında (ekstra liste gerekmeden) otomatik oyun güç profiline + oyun RGB temasına geçer ve sol üst köşede Mini HUD'u açar; kapanınca hepsini geri döndürür.
-  - **Bildirim Flaşı:** D-Bus üzerinden herhangi bir masaüstü bildirimi geldiğinde klavye seçtiğin renkte 2 kez parlar.
-  - **Düşük Pil Kırmızı Nabız:** Pil belirlediğin eşiğin (%20) altına düşünce kırmızı uyarı nabzı atar.
-  - **Boşta Kalınca Kapat (Idle RGB Off):** Ayarladığın süre boyunca klavye/fare hareketi olmazsa LED'i kapatır, dokununca geri açar.
-- **Oyun İçi Mini HUD Overlay:** Sol üst köşede şeffaf, tıklamayı geçiren, CPU/GPU kullanım + sıcaklık, RAM, VRAM ve Fan RPM gösteren animasyonlu gösterge.
-- **Uygulama & Süreç Kaynak Monitörü:** Hangi uygulamanın kaç MB RAM, % CPU, % GPU, MB VRAM ve Disk I/O tükettiğini sıralayıp görebiliyor ve gerekirse süreci kapatabiliyorsun.
-- **1 Saatlik Isı & Performans Geçmişi:** Oturum boyunca kaydedilen CPU/GPU sıcaklık, GPU Watt ve Fan RPM grafikleri + Max/Ortalama istatistikler.
-- **Özel Güç Profilleri:** Intel RAPL (PL1 / PL2 TDP watt), CPU Governor, EPP, Intel Turbo Boost, Max Perf % ve NVIDIA GPU cTGP offset ayarlarıyla kendi güç profillerini oluşturup kaydedebiliyor ve tek tıkla uygulayabiliyorsun.
-- **Termal Uyarılar:** CPU veya GPU belirlediğin sıcaklık eşiğini (varsayılan 90°C / 88°C) geçerse `notify-send` ile masaüstü uyarısı gönderiyor.
-- **System Tray & Boot/SDDM Daemon:** Pencereyi kapattığında tray'e gizleniyor, tek örnek (single-instance) kilidiyle çalışıyor ve `thunderobot-rgb.service` sayesinde daha SDDM ekranında RGB efektini başlatıyor.
-- **Güç & Pil:** Pil şarj koruma modu (`Standard`, `Long_Life`, `Trickle`), NVIDIA GPU cTGP offset, AC Auto Boot, USB PowerShare.
-- **Sistem Ayarları:** Fn kilidi (`fn_lock`), Super/Windows tuşu kilidi, touchpad kısayolu, uykuda nefes alma LED'i.
+Instead of echoing numbers into sysfs every day, I built this control center in **Rust + Tauri v2 + React**.
 
-## Kurulum (Arch / CachyOS)
+> **Compatibility note:** Every single test and daily run has been done on **Arch / CachyOS + Hyprland (Wayland)** with a Thunderobot RS (`BIOS N.1.17THU10`, `EC 1.17`). I do **not** guarantee full compatibility on **X11**, **KDE Plasma**, GNOME, or other distros/laptop revisions — especially features like the Wayland Layer-Shell HUD overlay, `grim` screen ambilight, and raw EC registers.
 
-### 1. `uniwill-laptop` sürücüsünü boot'ta otomatik yükle
+## Features
+
+- **Live Telemetry & Extended NVIDIA GPU Stats:** CPU (temp, usage, MHz) and GPU (temp, usage, Watt, core/VRAM clocks, P-State, VRAM usage, `prime-run` status), RAM, live network speed (↓/↑ KB/s), dual fan RPM + PWM, and live battery draw (Watt) with estimated remaining time.
+- **Hardware Fan Boost (~5000 RPM):** One-click real Uniwill EC Fan Boost (`0x0751 = 0x40`) via `acpi_call` / `\_SB.AMW0.WMBC`. Verified on Thunderobot RS (`2750 RPM → 4979 RPM`).
+- **Custom Power Profiles:** Create, edit, and switch between detailed profiles controlling **Intel RAPL PL1 / PL2 TDP (W)**, **CPU Governor**, **EPP**, **Intel Turbo Boost**, **Max CPU Perf %**, **NVIDIA GPU cTGP offset**, plus optional linked battery charge mode and RGB effect.
+- **Keyboard RGB & Effects Engine:** Static, Breathing, Rainbow, Cyber Pulse, Temperature Reactive, **Screen Ambilight** (Wayland screen average color via `grim`), and **PipeWire Music Bass Pro** (sub-bass + kick punch + customizable beat-drop flash + optional Club mode).
+- **Smart Automation & Auto Game Mode:**
+  - Automatically detects **Steam / Proton, Lutris, Wine, Heroic, and Gamescope** games (no manual list needed) — switches power profile, RGB, and opens the top-left HUD overlay, then restores everything when the game exits.
+  - **Notification Flash:** Double-blinks the keyboard on incoming D-Bus desktop notifications.
+  - **Low-Battery Warning Pulse:** Pulses red when discharging below your chosen threshold.
+  - **Idle RGB Off:** Turns off keyboard lighting after a configurable idle timeout (no root required).
+- **Fullscreen Gaming HUD Overlay:** Transparent, click-through **Wayland Layer-Shell `OVERLAY`** that stays pinned over `SUPER+F` fullscreen games. Customizable corner, scale, opacity, visible rows (`FPS`, `CPU`, `GPU`, `RAM`, `VRAM`, `Fan & W`), and live FPS/frametime reading from MangoHud CSV logs.
+- **Process & Resource Monitor:** See per-app **RAM (MB), CPU %, GPU %, VRAM (MB), and Disk I/O**, search/sort, and send `SIGTERM` cleanly.
+- **1-Hour Session History:** Tracks CPU/GPU temperatures, GPU Watt, and max fan RPM every 5 seconds with summary stats and SVG charts.
+- **Thermal Alerts:** Sends desktop notifications (`notify-send`) when CPU/GPU crosses your threshold (default 90°C / 88°C).
+- **System Tray, Single Instance & Boot/SDDM Daemon:** Closing the window hides it to the tray so effects keep running, launching again focuses the existing window instead of opening a duplicate, and `install-udev.sh` sets up `thunderobot-rgb.service` so your RGB starts right at the SDDM login screen.
+
+## Setup (Arch / CachyOS + Hyprland)
+
+### 1. Load `uniwill-laptop` automatically at boot
 
 ```bash
 echo "uniwill-laptop" | sudo tee /etc/modules-load.d/uniwill.conf
@@ -37,37 +42,50 @@ echo "options uniwill-laptop force=1" | sudo tee /etc/modprobe.d/uniwill.conf
 sudo modprobe uniwill-laptop force=1
 ```
 
-### 2. Şifresiz kontrol için udev izinlerini kur
+### 2. Install runtime tools (optional per feature)
+
+```bash
+# Fullscreen-proof HUD overlay
+sudo pacman -S --needed gtk-layer-shell
+
+# Hardware Fan Boost (use acpi_call-dkms on linux-cachyos)
+sudo pacman -S --needed acpi_call-dkms linux-cachyos-headers
+sudo modprobe acpi_call
+
+# Live FPS in HUD (optional)
+sudo pacman -S --needed mangohud
+```
+
+For live FPS inside games via MangoHud, add this to Steam launch options:
+```
+MANGOHUD_CONFIG=output_folder=/tmp,autostart_log=1 mangohud %command%
+```
+
+### 3. Install passwordless udev/systemd rules & boot RGB daemon
 
 ```bash
 chmod +x install-udev.sh
 sudo ./install-udev.sh
 ```
 
-### 3. Derle ve Çalıştır
+### 4. Build & Run
 
-Gereksinimler: `rust`, `nodejs`, `npm`, `webkit2gtk-4.1`, `gtk3`, `libayatana-appindicator`.
+Dependencies: `rust`, `nodejs`, `npm`, `webkit2gtk-4.1`, `gtk3`, `libayatana-appindicator`.
 
 ```bash
 npm install
 npm run build
 cargo build --release --manifest-path src-tauri/Cargo.toml
-```
-
-Derlenen binary:
-
-```bash
 ./src-tauri/target/release/thunderobot-cc
 ```
 
-### Hyprland Otomatik Başlatma (Tray'de Sessiz Başlangıç)
-
-`hyprland.conf` içine şunu eklersen bilgisayar açılır açılmaz tray'de başlar ve son bıraktığın RGB efekti otomatik devreye girer:
+### Hyprland Autostart (silent tray launch)
 
 ```conf
 exec-once = /path/to/My-Control-Center/src-tauri/target/release/thunderobot-cc --minimized
 ```
 
-## Not
+## Notes & Known Limitations
 
-`uniwill-laptop force=1` tüm Uniwill EC bayraklarını açtığı için bazı ayarlar (örneğin AC Auto Boot, USB PowerShare veya donanım lightbar'ı) her BIOS/anakart revizyonunda fiziksel olarak desteklenmeyebilir. Klavye RGB, fan RPM/sıcaklık sensörleri, pil şarj modları ve temel kısayollar Thunderobot RS (BIOS `N.1.17THU10`) üzerinde test edilip doğrulandı.
+- The mainline `uniwill-laptop` driver limits keyboard RGB channels to `0–50` (51 discrete steps per channel), and both the keyboard and chassis logo LED share EC registers `0x0769–0x076B`. Because the OEM `GCUService.exe` effect method bodies are obfuscated, smooth transitions are currently software-paced at ~30 FPS (setting speed to `3–5` looks smoothest).
+- All testing was done strictly on **Arch/CachyOS + Hyprland (Wayland)**. Things may behave differently or not work on X11, KDE, or other Uniwill BIOS versions.
