@@ -10,6 +10,10 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tokio::sync::RwLock;
 
+fn default_true() -> bool {
+    true
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AutomationConfig {
     pub notif_flash_enabled: bool,
@@ -24,6 +28,8 @@ pub struct AutomationConfig {
     pub idle_timeout_secs: u64,
 
     pub game_mode_enabled: bool,
+    #[serde(default = "default_true")]
+    pub auto_hud_on_game: bool,
     pub game_processes: Vec<String>,
     pub game_profile_id: String,
     pub normal_profile_id: String,
@@ -35,6 +41,8 @@ pub struct AutomationConfig {
     pub drop_flash_r: u8,
     pub drop_flash_g: u8,
     pub drop_flash_b: u8,
+    #[serde(default)]
+    pub music_bass_club_mode: bool,
 }
 
 impl Default for AutomationConfig {
@@ -52,15 +60,8 @@ impl Default for AutomationConfig {
             idle_timeout_secs: 300,
 
             game_mode_enabled: true,
-            game_processes: vec![
-                "cs2".into(),
-                "Cyberpunk2077".into(),
-                "blender".into(),
-                "steam_app_".into(),
-                "dota2".into(),
-                "eldenring".into(),
-                "hl2_linux".into(),
-            ],
+            auto_hud_on_game: true,
+            game_processes: vec!["blender".into()],
             game_profile_id: "turbo".into(),
             normal_profile_id: "balanced".into(),
             game_rgb_r: 255,
@@ -71,6 +72,7 @@ impl Default for AutomationConfig {
             drop_flash_r: 255,
             drop_flash_g: 210,
             drop_flash_b: 60,
+            music_bass_club_mode: false,
         }
     }
 }
@@ -327,11 +329,54 @@ fn read_input_activity_signature() -> (String, u64) {
     (cursor, irq_sum)
 }
 
-fn detect_running_game(targets: &[String]) -> Option<String> {
-    if targets.is_empty() {
-        return None;
-    }
-    let lower_targets: Vec<(String, String)> = targets
+fn is_ignored_wine_helper(name_lower: &str) -> bool {
+    const IGNORED: &[&str] = &[
+        "explorer.exe",
+        "services.exe",
+        "winedevice.exe",
+        "plugplay.exe",
+        "svchost.exe",
+        "rpcss.exe",
+        "tabtip.exe",
+        "conhost.exe",
+        "start.exe",
+        "rundll32.exe",
+        "msiexec.exe",
+        "wineboot.exe",
+        "wineserver",
+        "steam.exe",
+        "steamwebhelper",
+        "steamservice",
+        "epicwebhelper",
+        "crashhandler",
+        "crashing",
+        "unitycrashhandler",
+        "easteamproxy",
+        "vortex",
+        "ucrtbase",
+    ];
+    IGNORED.iter().any(|h| name_lower.contains(h))
+}
+
+fn extract_pretty_name(raw: &str) -> String {
+    let cleaned = raw
+        .replace('\\', "/")
+        .split('/')
+        .last()
+        .unwrap_or(raw)
+        .trim()
+        .to_string();
+    cleaned
+        .strip_suffix(".exe")
+        .or_else(|| cleaned.strip_suffix(".EXE"))
+        .unwrap_or(&cleaned)
+        .to_string()
+}
+
+/// Automatically detects any running Steam, Proton, Lutris, Wine, Heroic, or Gamescope game
+/// without requiring manual configuration, plus optional extra user-added process names.
+fn detect_running_game(extra_targets: &[String]) -> Option<String> {
+    let lower_extra: Vec<(String, String)> = extra_targets
         .iter()
         .filter(|s| !s.trim().is_empty())
         .map(|s| (s.clone(), s.to_lowercase()))
@@ -340,6 +385,9 @@ fn detect_running_game(targets: &[String]) -> Option<String> {
     let Ok(entries) = fs::read_dir("/proc") else {
         return None;
     };
+
+    let mut fallback_steam_appid: Option<String> = None;
+
     for entry in entries.flatten() {
         let fname = entry.file_name();
         if !fname.to_string_lossy().chars().all(|c| c.is_ascii_digit()) {
@@ -348,25 +396,93 @@ fn detect_running_game(targets: &[String]) -> Option<String> {
         let comm = fs::read_to_string(entry.path().join("comm"))
             .unwrap_or_default()
             .trim()
-            .to_lowercase();
-        let cmdline = fs::read_to_string(entry.path().join("cmdline"))
-            .unwrap_or_default()
-            .replace('\0', " ")
-            .to_lowercase();
+            .to_string();
+        let comm_l = comm.to_lowercase();
 
-        for (orig, needle) in &lower_targets {
-            if (!comm.is_empty() && comm.contains(needle))
-                || (!cmdline.is_empty() && cmdline.contains(needle))
+        let cmdline_raw = fs::read_to_string(entry.path().join("cmdline")).unwrap_or_default();
+        if cmdline_raw.is_empty() {
+            continue;
+        }
+        let args: Vec<&str> = cmdline_raw.split('\0').filter(|s| !s.is_empty()).collect();
+        let cmd_joined = args.join(" ");
+        let cmd_l = cmd_joined.to_lowercase();
+
+        // Ignore Steam client itself and browser helpers
+        if comm_l == "steam" || comm_l.contains("steamwebhelper") || comm_l == "lutris" {
+            continue;
+        }
+
+        // 1. Steam Game via steamapps/common/<GameFolder>/...
+        if let Some(pos) = cmd_l.find("steamapps/common/") {
+            let after = &cmd_joined[pos + "steamapps/common/".len()..];
+            let game_folder = after.split(['/', '\\', ' ']).next().unwrap_or("");
+            let gf_l = game_folder.to_lowercase();
+            if !game_folder.is_empty()
+                && !gf_l.starts_with("proton")
+                && !gf_l.starts_with("steamlinuxruntime")
+                && !gf_l.starts_with("steamworks")
+                && !is_ignored_wine_helper(&comm_l)
             {
+                return Some(format!("Steam: {game_folder}"));
+            }
+        }
+
+        // 2. Steam Reaper launcher (fallback if game binary name is obscured)
+        if comm_l == "reaper" && cmd_l.contains("steamlaunch") {
+            if let Some(pos) = cmd_joined.find("AppId=") {
+                let id: String = cmd_joined[pos + 6..]
+                    .chars()
+                    .take_while(|c| c.is_ascii_digit())
+                    .collect();
+                if !id.is_empty() {
+                    fallback_steam_appid = Some(format!("Steam App #{id}"));
+                }
+            }
+        }
+
+        // 3. Wine / Proton / Lutris / Heroic / UMU / Gamescope game (.exe or wine-preloader)
+        if comm_l == "gamescope" {
+            return Some("Gamescope Oyunu".to_string());
+        }
+        if cmd_l.contains(".exe") && !is_ignored_wine_helper(&cmd_l) {
+            // Find the .exe argument
+            for arg in &args {
+                let al = arg.to_lowercase();
+                if al.ends_with(".exe") && !is_ignored_wine_helper(&al) {
+                    let pretty = extract_pretty_name(arg);
+                    if !pretty.is_empty() {
+                        let prefix = if cmd_l.contains("lutris") {
+                            "Lutris"
+                        } else if cmd_l.contains("proton") {
+                            "Proton"
+                        } else {
+                            "Wine"
+                        };
+                        return Some(format!("{prefix}: {pretty}"));
+                    }
+                }
+            }
+        }
+        if (comm_l.contains("wine64-preload") || comm_l.contains("wine-preload"))
+            && !is_ignored_wine_helper(&cmd_l)
+        {
+            return Some("Wine / Lutris Oyunu".to_string());
+        }
+
+        // 4. Optional user-specified extra apps (e.g., blender, godot)
+        for (orig, needle) in &lower_extra {
+            if (!comm_l.is_empty() && comm_l.contains(needle)) || cmd_l.contains(needle) {
                 return Some(orig.clone());
             }
         }
     }
-    None
+
+    fallback_steam_appid
 }
 
-/// Unified watcher for Idle RGB Off, Low-Battery Red Pulse, and Auto Game Mode.
+/// Unified watcher for Idle RGB Off, Low-Battery Red Pulse, and Auto Game Mode (+ Auto HUD).
 pub fn spawn_automation_watcher(
+    app_handle: tauri::AppHandle,
     config: Arc<RwLock<AutomationConfig>>,
     runtime: Arc<AutomationRuntime>,
     lighting: Arc<RwLock<LightingConfig>>,
@@ -402,12 +518,11 @@ pub fn spawn_automation_watcher(
                 && bat_status.eq_ignore_ascii_case("Discharging");
             runtime.low_battery_active.store(low_bat, Ordering::Relaxed);
 
-            // 3. Auto Game Mode Detector
+            // 3. Auto Game Mode Detector (Steam / Proton / Lutris / Wine / Gamescope + extra)
             if cfg.game_mode_enabled {
                 let detected = detect_running_game(&cfg.game_processes);
                 if detected != game_active_prev {
                     if let Some(game_name) = &detected {
-                        // Game started! Save current lighting & switch profile + game RGB
                         if game_active_prev.is_none() {
                             let cur_light = lighting.read().await.clone();
                             saved_lighting_before_game = Some(cur_light.clone());
@@ -436,14 +551,17 @@ pub fn spawn_automation_watcher(
                                 let _ = power::apply_profile(&p);
                             }
 
+                            if cfg.auto_hud_on_game {
+                                let _ = crate::set_hud_overlay_visible(&app_handle, true);
+                            }
+
                             let _ = crate::thermal::send_desktop_notification(
-                                &format!("🎮 Oyun Modu Aktif: {game_name}"),
-                                "Oyun güç profili ve klavye RGB teması otomatik uygulandı.",
+                                &format!("🎮 Oyun Algılandı: {game_name}"),
+                                "Oyun güç profili, RGB ve sol üst HUD otomatik açıldı.",
                                 false,
                             );
                         }
                     } else if game_active_prev.is_some() {
-                        // Game closed! Restore previous lighting & normal profile
                         if let Some(prev_light) = saved_lighting_before_game.take() {
                             *lighting.write().await = prev_light;
                         }
@@ -462,6 +580,9 @@ pub fn spawn_automation_watcher(
                         };
                         if let Some(p) = profile_opt {
                             let _ = power::apply_profile(&p);
+                        }
+                        if cfg.auto_hud_on_game {
+                            let _ = crate::set_hud_overlay_visible(&app_handle, false);
                         }
                     }
 

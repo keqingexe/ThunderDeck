@@ -7,6 +7,7 @@ interface KeyboardPreviewProps {
   cpuTemp: number;
   audioBands?: AudioBands;
   ambilightRgb?: [number, number, number];
+  clubMode?: boolean;
 }
 
 const ROWS = [
@@ -36,6 +37,7 @@ export const KeyboardPreview: React.FC<KeyboardPreviewProps> = ({
   cpuTemp,
   audioBands,
   ambilightRgb,
+  clubMode = false,
 }) => {
   const [tick, setTick] = useState(0);
 
@@ -43,7 +45,6 @@ export const KeyboardPreview: React.FC<KeyboardPreviewProps> = ({
     if (
       config.kbd_effect === "static" ||
       config.kbd_effect === "audio_reactive" ||
-      config.kbd_effect === "audio_multiband" ||
       config.kbd_effect === "ambilight"
     )
       return;
@@ -82,23 +83,18 @@ export const KeyboardPreview: React.FC<KeyboardPreviewProps> = ({
   } else if (config.kbd_effect === "ambilight" && ambilightRgb) {
     [r, g, b] = ambilightRgb;
   } else if (config.kbd_effect === "audio_reactive") {
-    const bass = audioBands?.bass ?? 0;
-    const sens = 0.55 + config.kbd_speed * 0.14;
-    const beat = Math.min(1, bass * sens);
-    const mix = Math.pow(beat, 1.35);
-    r = Math.round(config.kbd_r + (config.kbd_secondary_r - config.kbd_r) * mix);
-    g = Math.round(config.kbd_g + (config.kbd_secondary_g - config.kbd_g) * mix);
-    b = Math.round(config.kbd_b + (config.kbd_secondary_b - config.kbd_b) * mix);
-    intensity *= 0.14 + 0.86 * beat;
-  } else if (config.kbd_effect === "audio_multiband") {
-    const sens = 0.6 + config.kbd_speed * 0.15;
-    const bass = Math.min(1, (audioBands?.bass ?? 0) * sens);
-    const mid = Math.min(1, (audioBands?.mid ?? 0) * sens);
-    const treble = Math.min(1, (audioBands?.treble ?? 0) * sens);
-    r = Math.min(255, Math.round(bass * 255 + mid * 168 + treble * 40));
-    g = Math.min(255, Math.round(bass * 35 + mid * 70 + treble * 245));
-    b = Math.min(255, Math.round(bass * 70 + mid * 255 + treble * 235));
-    intensity *= Math.max(0.16, Math.max(bass, mid, treble));
+    const sens = 0.55 + config.kbd_speed * 0.15;
+    const beat = Math.min(1, (audioBands?.bass ?? 0) * sens);
+    const punch = Math.min(1, (audioBands?.punch ?? 0) * sens);
+    if (clubMode) {
+      [r, g, b] = hslToRgb((audioBands?.beat_hue ?? 175) % 360);
+    } else {
+      const mix = Math.pow(Math.min(1, beat * 0.65 + punch * 0.55), 1.2);
+      r = Math.round(config.kbd_r + (config.kbd_secondary_r - config.kbd_r) * mix);
+      g = Math.round(config.kbd_g + (config.kbd_secondary_g - config.kbd_g) * mix);
+      b = Math.round(config.kbd_b + (config.kbd_secondary_b - config.kbd_b) * mix);
+    }
+    intensity *= Math.min(1, 0.1 + 0.6 * beat + 0.3 * punch);
   }
 
   const activeHex = rgbToHex(r, g, b);

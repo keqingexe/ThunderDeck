@@ -53,14 +53,13 @@ export type RgbEffect =
   | "cyber_pulse"
   | "temp_reactive"
   | "ambilight"
-  | "audio_reactive"
-  | "audio_multiband";
+  | "audio_reactive";
 
 export interface AudioBands {
   bass: number;
-  mid: number;
-  treble: number;
+  punch: number;
   drop_flash: number;
+  beat_hue: number;
 }
 
 export interface AutomationConfig {
@@ -73,6 +72,7 @@ export interface AutomationConfig {
   idle_off_enabled: boolean;
   idle_timeout_secs: number;
   game_mode_enabled: boolean;
+  auto_hud_on_game: boolean;
   game_processes: string[];
   game_profile_id: string;
   normal_profile_id: string;
@@ -83,6 +83,7 @@ export interface AutomationConfig {
   drop_flash_r: number;
   drop_flash_g: number;
   drop_flash_b: number;
+  music_bass_club_mode: boolean;
 }
 
 export interface AutomationRuntimeStatus {

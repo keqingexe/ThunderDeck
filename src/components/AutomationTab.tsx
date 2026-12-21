@@ -120,21 +120,25 @@ export const AutomationTab: React.FC<AutomationTabProps> = ({
           </motion.button>
         </div>
 
-        <div className="text-[11px] text-slate-400 bg-slate-900/70 border border-slate-800 rounded-xl p-3 font-mono leading-relaxed">
-          <div className="text-slate-300 font-sans font-semibold mb-1">
-            Hyprland oyun üstünde sabit kalması için (`hyprland.conf`):
+        <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-slate-800/80">
+          <div>
+            <div className="text-xs font-semibold text-slate-200">
+              Oyun Algılanınca HUD'u Sol Üstte Otomatik Aç
+            </div>
+            <div className="text-[11px] text-slate-400">
+              Hyprland'de otomatik sol üst köşeye (252×142, çerçevesiz, pinli) sabitlenir; oyun kapanınca gizlenir
+            </div>
           </div>
-          windowrulev2 = float, title:^(Thunderobot HUD)$
-          <br />
-          windowrulev2 = pin, title:^(Thunderobot HUD)$
-          <br />
-          windowrulev2 = nofocus, title:^(Thunderobot HUD)$
-          <br />
-          windowrulev2 = noborder, title:^(Thunderobot HUD)$
-          <br />
-          windowrulev2 = noshadow, title:^(Thunderobot HUD)$
-          <br />
-          windowrulev2 = move 14 14, title:^(Thunderobot HUD)$
+          <MiniSwitch
+            checked={config.auto_hud_on_game}
+            accent={accent}
+            onToggle={() =>
+              onChange({
+                ...config,
+                auto_hud_on_game: !config.auto_hud_on_game,
+              })
+            }
+          />
         </div>
       </div>
 
@@ -145,7 +149,7 @@ export const AutomationTab: React.FC<AutomationTabProps> = ({
             <Gamepad2 size={20} className="text-red-400" />
             <div>
               <div className="text-sm font-bold text-white flex items-center gap-2">
-                Oyun / Uygulama Algılayıcı (Auto Game Mode)
+                Otomatik Oyun Algılayıcı (Steam • Proton • Lutris • Wine)
                 {status?.active_game && (
                   <span className="text-[10px] px-2 py-0.5 rounded-full bg-red-500/20 text-red-300 border border-red-500/40">
                     Aktif: {status.active_game}
@@ -153,7 +157,7 @@ export const AutomationTab: React.FC<AutomationTabProps> = ({
                 )}
               </div>
               <div className="text-xs text-slate-400">
-                Listedeki oyun/uygulama açılınca otomatik oyun profiline + oyun RGB rengine geçer, kapanınca geri döner
+                Herhangi bir Steam, Proton, Lutris, Wine, Heroic veya Gamescope oyunu açılınca seçime gerek kalmadan direkt algılar
               </div>
             </div>
           </div>
@@ -167,6 +171,20 @@ export const AutomationTab: React.FC<AutomationTabProps> = ({
               })
             }
           />
+        </div>
+
+        {/* Built-in Automatic Engines Badges */}
+        <div className="flex flex-wrap items-center gap-1.5 text-[10px] font-semibold">
+          {["Steam / Proton", "Lutris", "Wine (.exe)", "Heroic", "Gamescope"].map(
+            (engine) => (
+              <span
+                key={engine}
+                className="px-2.5 py-1 rounded-full bg-emerald-500/15 text-emerald-300 border border-emerald-500/30"
+              >
+                ✓ {engine} Otomatik
+              </span>
+            )
+          )}
         </div>
 
         <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
@@ -250,10 +268,10 @@ export const AutomationTab: React.FC<AutomationTabProps> = ({
           </div>
         </div>
 
-        {/* Process Chips */}
-        <div className="space-y-2">
+        {/* Optional Extra Non-Game Apps */}
+        <div className="space-y-2 pt-2 border-t border-slate-800/80">
           <div className="text-[11px] text-slate-400">
-            Algılanacak Oyun / Uygulama Süreç Adları:
+            Opsiyonel Ekstra Uygulamalar (oyunlar zaten otomatik algılanır, istersen Blender/DaVinci vb. ekle):
           </div>
           <div className="flex flex-wrap gap-2">
             {config.game_processes.map((proc) => (
@@ -457,22 +475,38 @@ export const AutomationTab: React.FC<AutomationTabProps> = ({
           </div>
         </div>
 
-        {/* Beat-Drop Flash Color */}
+        {/* Beat-Drop Flash Color & Club Mode */}
         <div className="glass-card rounded-2xl p-5 space-y-3">
-          <div className="flex items-center gap-2.5">
-            <Sparkles size={18} className="text-amber-400" />
-            <div>
-              <div className="text-sm font-bold text-white">
-                Müzik Beat-Drop Flaş Rengi
-              </div>
-              <div className="text-[11px] text-slate-400">
-                Bas patlaması (drop) anında beyaz yerine seçtiğin renkte parlar
+          <div className="flex items-center justify-between">
+            <div className="flex items-center gap-2.5">
+              <Sparkles size={18} className="text-amber-400" />
+              <div>
+                <div className="text-sm font-bold text-white">
+                  Müzik Bas Pro Ayarları
+                </div>
+                <div className="text-[11px] text-slate-400">
+                  Beat-drop flaş rengi ve ritimle renk değiştiren Club modu
+                </div>
               </div>
             </div>
+            <MiniSwitch
+              checked={config.music_bass_club_mode}
+              accent={accent}
+              onToggle={() =>
+                onChange({
+                  ...config,
+                  music_bass_club_mode: !config.music_bass_club_mode,
+                })
+              }
+            />
           </div>
 
           <div className="flex items-center justify-between pt-2 border-t border-slate-800/80">
-            <span className="text-xs text-slate-300">Beat-Drop Rengi:</span>
+            <span className="text-xs text-slate-300">
+              {config.music_bass_club_mode
+                ? "Club Modu Açık (Her basta renk değişir) • Drop Rengi:"
+                : "Beat-Drop Flaş Rengi:"}
+            </span>
             <input
               type="color"
               value={rgbToHex(

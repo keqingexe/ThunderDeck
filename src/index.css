@@ -1,11 +1,23 @@
 @import "tailwindcss";
 
 @layer base {
+  :root {
+    color-scheme: dark;
+  }
   body {
     font-family: "Inter", "Segoe UI", system-ui, -apple-system, sans-serif;
     background: #06090f;
     color: #e2e8f0;
     user-select: none;
+  }
+  select {
+    color-scheme: dark;
+    background-color: #0f172a !important;
+    color: #f1f5f9 !important;
+  }
+  select option {
+    background-color: #0f172a;
+    color: #f1f5f9;
   }
 }
 

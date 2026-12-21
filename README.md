@@ -12,9 +12,9 @@ Biraz kurcalayınca olayın şu olduğu ortaya çıktı:
 ## Neler Yapabiliyor?
 
 - **Canlı Telemetri & NVIDIA GPU İzleme:** CPU (i7-14700HX) ve GPU (RTX 5060) sıcaklık, kullanım, frekans (GPU/VRAM MHz, P-State), VRAM kullanımı, `prime-run` hibrit GPU durumu, RAM, canlı ağ hızı (↓/↑ KB/s), çift fan RPM + PWM ve canlı pil gücü (Watt) ile kalan süre tahmini.
-- **Klavye RGB & Efekt Motoru:** Sabit Renk, Nefes Alma, Gökkuşağı, Cyber Pulse, Termal Tepki, **Ekran Ambilight (Screen-Sync)** (`grim` ile ekrandaki ortalama renge uyum), **PipeWire Müzik Bas Reaktif** ve **3-Bant Spektrum** (Bas Kırmızı • Mid Mor • Tiz Cyan + özelleştirilebilir Beat-Drop flaşı).
+- **Klavye RGB & Efekt Motoru:** Sabit Renk, Nefes Alma, Gökkuşağı, Cyber Pulse, Termal Tepki, **Ekran Ambilight (Screen-Sync)** (`grim` ile ekrandaki ortalama renge uyum) ve **PipeWire Müzik Bas Pro** (Sub-bass + Kick Punch + özelleştirilebilir Beat-Drop flaşı + her bas vuruşunda renk değiştiren Club Modu).
 - **Akıllı Otomasyon & Oyun Modu:**
-  - **Auto Game Mode:** Steam oyunları, CS2, Cyberpunk, Blender veya eklediğin herhangi bir süreç açıldığında otomatik oyun güç profiline + oyun RGB temasına geçer, kapanınca eskiye döner.
+  - **Otomatik Oyun Algılayıcı:** Herhangi bir Steam, Proton, Lutris, Wine, Heroic veya Gamescope oyunu açıldığında (ekstra liste gerekmeden) otomatik oyun güç profiline + oyun RGB temasına geçer ve sol üst köşede Mini HUD'u açar; kapanınca hepsini geri döndürür.
   - **Bildirim Flaşı:** D-Bus üzerinden herhangi bir masaüstü bildirimi geldiğinde klavye seçtiğin renkte 2 kez parlar.
   - **Düşük Pil Kırmızı Nabız:** Pil belirlediğin eşiğin (%20) altına düşünce kırmızı uyarı nabzı atar.
   - **Boşta Kalınca Kapat (Idle RGB Off):** Ayarladığın süre boyunca klavye/fare hareketi olmazsa LED'i kapatır, dokununca geri açar.

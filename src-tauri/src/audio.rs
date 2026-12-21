@@ -8,17 +8,21 @@ use std::time::Duration;
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, Default)]
 pub struct AudioBands {
     pub bass: f32,
-    pub mid: f32,
-    pub treble: f32,
+    pub punch: f32,
     pub drop_flash: f32,
+    pub beat_hue: f32,
 }
 
-/// Shared PipeWire 3-band energy levels (0..=1000) + beat-drop detector
+/// Shared PipeWire Sub-Bass + Kick Punch + Beat-Drop detector
 pub struct AudioReactiveState {
+    /// Smooth sub-bass + bass level (0..=1000)
     pub bass: AtomicU32,
-    pub mid: AtomicU32,
-    pub treble: AtomicU32,
+    /// Fast transient kick punch (0..=1000)
+    pub punch: AtomicU32,
+    /// Beat-drop spike flash (0..=1000)
     pub drop_flash: AtomicU32,
+    /// Rotating hue (0..=3600 -> 0..360.0 deg) stepped on every strong kick
+    pub beat_hue: AtomicU32,
     pub active: AtomicBool,
 }
 
@@ -26,9 +30,9 @@ impl Default for AudioReactiveState {
     fn default() -> Self {
         Self {
             bass: AtomicU32::new(0),
-            mid: AtomicU32::new(0),
-            treble: AtomicU32::new(0),
+            punch: AtomicU32::new(0),
             drop_flash: AtomicU32::new(0),
+            beat_hue: AtomicU32::new(1750),
             active: AtomicBool::new(false),
         }
     }
@@ -42,9 +46,9 @@ impl AudioReactiveState {
     pub fn get_bands(&self) -> AudioBands {
         AudioBands {
             bass: (self.bass.load(Ordering::Relaxed) as f32 / 1000.0).clamp(0.0, 1.0),
-            mid: (self.mid.load(Ordering::Relaxed) as f32 / 1000.0).clamp(0.0, 1.0),
-            treble: (self.treble.load(Ordering::Relaxed) as f32 / 1000.0).clamp(0.0, 1.0),
+            punch: (self.punch.load(Ordering::Relaxed) as f32 / 1000.0).clamp(0.0, 1.0),
             drop_flash: (self.drop_flash.load(Ordering::Relaxed) as f32 / 1000.0).clamp(0.0, 1.0),
+            beat_hue: (self.beat_hue.load(Ordering::Relaxed) as f32 / 10.0) % 360.0,
         }
     }
 }
@@ -55,7 +59,7 @@ fn spawn_capture_process() -> Option<Child> {
             "--format=s16le",
             "--rate=16000",
             "--channels=1",
-            "--latency-msec=28",
+            "--latency-msec=24",
             "--device=@DEFAULT_MONITOR@",
         ])
         .stdout(Stdio::piped())
@@ -79,24 +83,24 @@ fn spawn_capture_process() -> Option<Child> {
         .ok()
 }
 
-/// Runs a lightweight background thread that only spawns `parec` while `active == true`.
-/// Splits PCM into Bass (<180Hz), Mid (180-2000Hz), and Treble (>2000Hz) + Beat-Drop spike.
+/// High-responsiveness PipeWire Sub-Bass + Kick Punch + Beat-Drop analyzer.
+/// Zero CPU when `active == false`.
 pub fn spawn_audio_monitor(state: Arc<AudioReactiveState>) {
     std::thread::spawn(move || {
-        const SAMPLES: usize = 512; // 32ms @ 16kHz (~31 FPS)
+        // 400 samples @ 16kHz = 25ms frame (~40 FPS!)
+        const SAMPLES: usize = 400;
         let mut buf = [0u8; SAMPLES * 2];
 
-        // 1st-order crossover alphas @ 16kHz:
-        // Low cutoff ~180Hz => alpha ~0.066
-        // Mid/High cutoff ~2000Hz => alpha ~0.44
-        const LP_BASS_ALPHA: f32 = 0.066;
-        const LP_MID_ALPHA: f32 = 0.44;
+        // Dual low-pass crossover:
+        // Sub-bass (<105 Hz): alpha ~0.040
+        // Kick punch (<230 Hz): alpha ~0.085
+        const LP_SUB_ALPHA: f32 = 0.040;
+        const LP_KICK_ALPHA: f32 = 0.085;
 
         loop {
             if !state.active.load(Ordering::Relaxed) {
                 state.bass.store(0, Ordering::Relaxed);
-                state.mid.store(0, Ordering::Relaxed);
-                state.treble.store(0, Ordering::Relaxed);
+                state.punch.store(0, Ordering::Relaxed);
                 state.drop_flash.store(0, Ordering::Relaxed);
                 std::thread::sleep(Duration::from_millis(120));
                 continue;
@@ -114,101 +118,109 @@ pub fn spawn_audio_monitor(state: Arc<AudioReactiveState>) {
                 continue;
             };
 
-            let mut lp_bass: f32 = 0.0;
-            let mut lp_mid: f32 = 0.0;
+            let mut lp_sub: f32 = 0.0;
+            let mut lp_kick: f32 = 0.0;
 
-            let mut peak_bass: f32 = 0.06;
-            let mut peak_mid: f32 = 0.05;
-            let mut peak_treble: f32 = 0.04;
-
+            let mut adaptive_peak: f32 = 0.055;
+            let mut rolling_avg: f32 = 0.03;
+            let mut prev_energy: f32 = 0.0;
             let mut sm_bass: f32 = 0.0;
-            let mut sm_mid: f32 = 0.0;
-            let mut sm_treble: f32 = 0.0;
-            let mut bass_avg: f32 = 0.05;
+            let mut sm_punch: f32 = 0.0;
             let mut drop_val: f32 = 0.0;
+            let mut hue: f32 = 175.0;
+            let mut beat_cooldown: u8 = 0;
 
             while state.active.load(Ordering::Relaxed) {
                 if stdout.read_exact(&mut buf).is_err() {
                     break;
                 }
 
-                let mut bass_sq: f32 = 0.0;
-                let mut mid_sq: f32 = 0.0;
-                let mut treble_sq: f32 = 0.0;
+                let mut sub_sq: f32 = 0.0;
+                let mut kick_sq: f32 = 0.0;
 
                 for chunk in buf.chunks_exact(2) {
                     let s = i16::from_le_bytes([chunk[0], chunk[1]]) as f32 / 32768.0;
-                    lp_bass += LP_BASS_ALPHA * (s - lp_bass);
-                    lp_mid += LP_MID_ALPHA * (s - lp_mid);
-
-                    let bass_s = lp_bass;
-                    let mid_s = lp_mid - lp_bass;
-                    let treble_s = s - lp_mid;
-
-                    bass_sq += bass_s * bass_s;
-                    mid_sq += mid_s * mid_s;
-                    treble_sq += treble_s * treble_s;
+                    lp_sub += LP_SUB_ALPHA * (s - lp_sub);
+                    lp_kick += LP_KICK_ALPHA * (s - lp_kick);
+                    sub_sq += lp_sub * lp_sub;
+                    kick_sq += lp_kick * lp_kick;
                 }
 
-                let b_rms = (bass_sq / SAMPLES as f32).sqrt();
-                let m_rms = (mid_sq / SAMPLES as f32).sqrt();
-                let t_rms = (treble_sq / SAMPLES as f32).sqrt();
+                let sub_rms = (sub_sq / SAMPLES as f32).sqrt();
+                let kick_rms = (kick_sq / SAMPLES as f32).sqrt();
+                // Weighted bass energy: deep sub-bass + punchy kick
+                let energy = sub_rms * 0.58 + kick_rms * 0.42;
 
-                let update_band = |rms: f32, peak: &mut f32, sm: &mut f32| -> f32 {
-                    if rms < 0.002 {
-                        *sm *= 0.72;
-                    } else {
-                        if rms > *peak {
-                            *peak = *peak * 0.4 + rms * 0.6;
-                        } else {
-                            *peak = (*peak * 0.986).max(0.035);
-                        }
-                        let norm = (rms / *peak).clamp(0.0, 1.0);
-                        if norm > *sm {
-                            *sm = *sm * 0.24 + norm * 0.76;
-                        } else {
-                            *sm = *sm * 0.74 + norm * 0.26;
-                        }
-                    }
-                    *sm
-                };
-
-                let nb = update_band(b_rms, &mut peak_bass, &mut sm_bass);
-                let nm = update_band(m_rms, &mut peak_mid, &mut sm_mid);
-                let nt = update_band(t_rms, &mut peak_treble, &mut sm_treble);
-
-                // Beat-drop detector: sudden bass surge > 1.55x rolling average
-                if b_rms > 0.03 && b_rms > bass_avg * 1.58 {
-                    drop_val = 1.0;
+                if energy < 0.002 {
+                    sm_bass *= 0.70;
+                    sm_punch *= 0.65;
+                    drop_val *= 0.65;
                 } else {
-                    drop_val *= 0.70;
-                    if drop_val < 0.02 {
-                        drop_val = 0.0;
+                    if energy > adaptive_peak {
+                        adaptive_peak = adaptive_peak * 0.35 + energy * 0.65;
+                    } else {
+                        adaptive_peak = (adaptive_peak * 0.988).max(0.035);
                     }
+
+                    let norm = (energy / adaptive_peak).clamp(0.0, 1.0);
+                    // Snappy attack, musical decay
+                    if norm > sm_bass {
+                        sm_bass = sm_bass * 0.18 + norm * 0.82;
+                    } else {
+                        sm_bass = sm_bass * 0.78 + norm * 0.22;
+                    }
+
+                    // Transient kick punch: detects upward onset delta
+                    let onset = (energy - prev_energy).max(0.0);
+                    let onset_norm = (onset / (adaptive_peak * 0.42)).clamp(0.0, 1.0);
+                    if onset_norm > sm_punch {
+                        sm_punch = sm_punch * 0.12 + onset_norm * 0.88;
+                    } else {
+                        sm_punch = sm_punch * 0.72 + onset_norm * 0.28;
+                    }
+
+                    // Step hue on strong kicks (with short cooldown so it doesn't jitter)
+                    if beat_cooldown > 0 {
+                        beat_cooldown -= 1;
+                    } else if onset_norm > 0.55 && norm > 0.45 {
+                        hue = (hue + 42.0) % 360.0;
+                        beat_cooldown = 7; // ~175ms
+                    }
+
+                    // Beat-drop flash: big surge above rolling average
+                    if energy > 0.025 && energy > rolling_avg * 1.52 && onset_norm > 0.48 {
+                        drop_val = 1.0;
+                    } else {
+                        drop_val *= 0.68;
+                        if drop_val < 0.02 {
+                            drop_val = 0.0;
+                        }
+                    }
+
+                    rolling_avg = rolling_avg * 0.94 + energy * 0.06;
                 }
-                bass_avg = bass_avg * 0.94 + b_rms * 0.06;
+                prev_energy = energy;
 
                 state
                     .bass
-                    .store((nb * 1000.0).round().clamp(0.0, 1000.0) as u32, Ordering::Relaxed);
-                state
-                    .mid
-                    .store((nm * 1000.0).round().clamp(0.0, 1000.0) as u32, Ordering::Relaxed);
-                state.treble.store(
-                    (nt * 1000.0).round().clamp(0.0, 1000.0) as u32,
+                    .store((sm_bass * 1000.0).round().clamp(0.0, 1000.0) as u32, Ordering::Relaxed);
+                state.punch.store(
+                    (sm_punch * 1000.0).round().clamp(0.0, 1000.0) as u32,
                     Ordering::Relaxed,
                 );
                 state.drop_flash.store(
                     (drop_val * 1000.0).round().clamp(0.0, 1000.0) as u32,
                     Ordering::Relaxed,
                 );
+                state
+                    .beat_hue
+                    .store((hue * 10.0).round() as u32 % 3600, Ordering::Relaxed);
             }
 
             let _ = child.kill();
             let _ = child.wait();
             state.bass.store(0, Ordering::Relaxed);
-            state.mid.store(0, Ordering::Relaxed);
-            state.treble.store(0, Ordering::Relaxed);
+            state.punch.store(0, Ordering::Relaxed);
             state.drop_flash.store(0, Ordering::Relaxed);
         }
     });

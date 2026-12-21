@@ -187,26 +187,76 @@ fn get_hud_visible(app: tauri::AppHandle) -> bool {
         .unwrap_or(false)
 }
 
-#[tauri::command]
-fn toggle_hud_overlay(app: tauri::AppHandle, show: Option<bool>) -> Result<bool, String> {
+fn apply_hyprland_hud_rules() {
+    // Inject live Hyprland rules (supports both Hyprland <=0.52 windowrulev2 and >=0.53 windowrule)
+    let rules_v2 = [
+        "float, title:^(Thunderobot HUD)$",
+        "pin, title:^(Thunderobot HUD)$",
+        "nofocus, title:^(Thunderobot HUD)$",
+        "noborder, title:^(Thunderobot HUD)$",
+        "noshadow, title:^(Thunderobot HUD)$",
+        "size 252 142, title:^(Thunderobot HUD)$",
+        "move 14 14, title:^(Thunderobot HUD)$",
+    ];
+    for r in rules_v2 {
+        let _ = std::process::Command::new("hyprctl")
+            .args(["keyword", "windowrulev2", r])
+            .output();
+    }
+    let rules_new = [
+        "match:title ^(Thunderobot HUD)$, float on",
+        "match:title ^(Thunderobot HUD)$, pin on",
+        "match:title ^(Thunderobot HUD)$, no_focus on",
+        "match:title ^(Thunderobot HUD)$, border_size 0",
+        "match:title ^(Thunderobot HUD)$, no_shadow on",
+        "match:title ^(Thunderobot HUD)$, size 252 142",
+        "match:title ^(Thunderobot HUD)$, move 14 14",
+    ];
+    for r in rules_new {
+        let _ = std::process::Command::new("hyprctl")
+            .args(["keyword", "windowrule", r])
+            .output();
+    }
+}
+
+fn snap_hyprland_hud_position() {
+    std::thread::spawn(|| {
+        for delay_ms in [90u64, 240u64] {
+            std::thread::sleep(std::time::Duration::from_millis(delay_ms));
+            let _ = std::process::Command::new("hyprctl")
+                .args([
+                    "--batch",
+                    "dispatch setfloating title:^Thunderobot HUD$; dispatch resizewindowpixel exact 252 142,title:^Thunderobot HUD$; dispatch movewindowpixel exact 14 14,title:^Thunderobot HUD$; dispatch pin title:^Thunderobot HUD$",
+                ])
+                .output();
+        }
+    });
+}
+
+pub fn set_hud_overlay_visible(app: &tauri::AppHandle, show: bool) -> Result<bool, String> {
     if let Some(win) = app.get_webview_window("hud") {
-        let target = show.unwrap_or(!win.is_visible().unwrap_or(false));
-        if target {
+        if show {
+            apply_hyprland_hud_rules();
             let _ = win.show();
             let _ = win.set_ignore_cursor_events(true);
+            snap_hyprland_hud_position();
         } else {
             let _ = win.hide();
         }
-        return Ok(target);
+        return Ok(show);
     }
 
-    if show == Some(false) {
+    if !show {
         return Ok(false);
     }
 
-    let win = WebviewWindowBuilder::new(&app, "hud", WebviewUrl::App("index.html?mode=hud".into()))
+    apply_hyprland_hud_rules();
+
+    let win = WebviewWindowBuilder::new(app, "hud", WebviewUrl::App("index.html?mode=hud".into()))
         .title("Thunderobot HUD")
-        .inner_size(258.0, 146.0)
+        .inner_size(252.0, 142.0)
+        .min_inner_size(252.0, 142.0)
+        .max_inner_size(252.0, 142.0)
         .position(14.0, 14.0)
         .decorations(false)
         .transparent(true)
@@ -219,7 +269,18 @@ fn toggle_hud_overlay(app: tauri::AppHandle, show: Option<bool>) -> Result<bool,
         .map_err(|e| format!("HUD penceresi açılamadı: {e}"))?;
 
     let _ = win.set_ignore_cursor_events(true);
+    snap_hyprland_hud_position();
     Ok(true)
+}
+
+#[tauri::command]
+fn toggle_hud_overlay(app: tauri::AppHandle, show: Option<bool>) -> Result<bool, String> {
+    let currently_visible = app
+        .get_webview_window("hud")
+        .and_then(|w| w.is_visible().ok())
+        .unwrap_or(false);
+    let target = show.unwrap_or(!currently_visible);
+    set_hud_overlay_visible(&app, target)
 }
 
 #[tauri::command]
@@ -415,6 +476,7 @@ pub fn run() {
             automation::spawn_notification_watcher(notif_cfg, notif_rt);
 
             // Start background RGB effect engine + thermal alert monitor + automation watcher
+            let watcher_app_handle = app.handle().clone();
             tauri::async_runtime::spawn(async move {
                 effects::spawn_effect_engine(
                     engine_lighting_arc,
@@ -424,6 +486,7 @@ pub fn run() {
                 );
                 thermal::spawn_thermal_monitor(monitor_thermal_arc);
                 automation::spawn_automation_watcher(
+                    watcher_app_handle,
                     watcher_cfg,
                     watcher_rt,
                     watcher_light,
@@ -447,8 +510,7 @@ pub fn run() {
             let ef_pulse = MenuItem::with_id(app, "ef_cyber_pulse", "RGB: Cyber Pulse", true, None::<&str>)?;
             let ef_temp = MenuItem::with_id(app, "ef_temp_reactive", "RGB: Termal Tepki", true, None::<&str>)?;
             let ef_ambi = MenuItem::with_id(app, "ef_ambilight", "RGB: Ekran Ambilight", true, None::<&str>)?;
-            let ef_audio = MenuItem::with_id(app, "ef_audio_reactive", "RGB: Müzik Bas Reaktif", true, None::<&str>)?;
-            let ef_multi = MenuItem::with_id(app, "ef_audio_multiband", "RGB: Müzik 3-Bant Spektrum", true, None::<&str>)?;
+            let ef_audio = MenuItem::with_id(app, "ef_audio_reactive", "RGB: Müzik Bas (PipeWire)", true, None::<&str>)?;
             let sep2 = PredefinedMenuItem::separator(app)?;
             let quit_i = MenuItem::with_id(app, "quit", "Çıkış", true, None::<&str>)?;
 
@@ -465,7 +527,6 @@ pub fn run() {
                     &ef_temp,
                     &ef_ambi,
                     &ef_audio,
-                    &ef_multi,
                     &sep2,
                     &quit_i,
                 ],
@@ -487,7 +548,6 @@ pub fn run() {
                     "ef_temp_reactive" => switch_effect_from_tray(tray_lighting_arc.clone(), "temp_reactive"),
                     "ef_ambilight" => switch_effect_from_tray(tray_lighting_arc.clone(), "ambilight"),
                     "ef_audio_reactive" => switch_effect_from_tray(tray_lighting_arc.clone(), "audio_reactive"),
-                    "ef_audio_multiband" => switch_effect_from_tray(tray_lighting_arc.clone(), "audio_multiband"),
                     "quit" => {
                         let _ = std::fs::remove_file(&quit_sock_path);
                         app.exit(0);

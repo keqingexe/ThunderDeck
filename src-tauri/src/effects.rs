@@ -169,59 +169,38 @@ pub fn spawn_effect_engine(
                     let _ = hardware::write_kbd_rgb(r, g, b, cfg.kbd_brightness);
                     tokio::time::sleep(Duration::from_millis(75)).await;
                 }
-                "audio_reactive" => {
+                "audio_reactive" | "audio_multiband" => {
                     last_static_sig = None;
                     let bands = audio_state.get_bands();
-                    let sensitivity = 0.55 + (cfg.kbd_speed.clamp(1, 10) as f32) * 0.14;
+                    let sensitivity = 0.55 + (cfg.kbd_speed.clamp(1, 10) as f32) * 0.15;
                     let beat = (bands.bass * sensitivity).clamp(0.0, 1.0);
-                    let intensity = 0.10 + 0.90 * beat;
-                    let mix = beat.powf(1.35);
-                    let mut base_r = lerp(cfg.kbd_r as f32, cfg.kbd_secondary_r as f32, mix) as f32;
-                    let mut base_g = lerp(cfg.kbd_g as f32, cfg.kbd_secondary_g as f32, mix) as f32;
-                    let mut base_b = lerp(cfg.kbd_b as f32, cfg.kbd_secondary_b as f32, mix) as f32;
-                    if bands.drop_flash > 0.25 {
+                    let punch = (bands.punch * sensitivity).clamp(0.0, 1.0);
+                    let intensity = (0.08 + 0.62 * beat + 0.30 * punch).clamp(0.08, 1.0);
+
+                    let (mut base_r, mut base_g, mut base_b) = if auto_cfg.music_bass_club_mode {
+                        let (hr, hg, hb) = hsv_to_rgb(bands.beat_hue, 0.95, 1.0);
+                        (hr as f32, hg as f32, hb as f32)
+                    } else {
+                        let mix = (beat * 0.65 + punch * 0.55).clamp(0.0, 1.0).powf(1.2);
+                        (
+                            lerp(cfg.kbd_r as f32, cfg.kbd_secondary_r as f32, mix) as f32,
+                            lerp(cfg.kbd_g as f32, cfg.kbd_secondary_g as f32, mix) as f32,
+                            lerp(cfg.kbd_b as f32, cfg.kbd_secondary_b as f32, mix) as f32,
+                        )
+                    };
+
+                    if bands.drop_flash > 0.20 {
                         let d = bands.drop_flash.clamp(0.0, 1.0);
                         base_r = lerp(base_r, auto_cfg.drop_flash_r as f32, d) as f32;
                         base_g = lerp(base_g, auto_cfg.drop_flash_g as f32, d) as f32;
                         base_b = lerp(base_b, auto_cfg.drop_flash_b as f32, d) as f32;
                     }
+
                     let r = (base_r * intensity).round() as u8;
                     let g = (base_g * intensity).round() as u8;
                     let b = (base_b * intensity).round() as u8;
                     let _ = hardware::write_kbd_rgb(r, g, b, cfg.kbd_brightness);
-                    tokio::time::sleep(Duration::from_millis(33)).await;
-                }
-                "audio_multiband" => {
-                    last_static_sig = None;
-                    let bands = audio_state.get_bands();
-                    let sens = 0.6 + (cfg.kbd_speed.clamp(1, 10) as f32) * 0.15;
-                    let bass = (bands.bass * sens).clamp(0.0, 1.0);
-                    let mid = (bands.mid * sens).clamp(0.0, 1.0);
-                    let treble = (bands.treble * sens).clamp(0.0, 1.0);
-                    // Bass -> Crimson Red (255, 35, 70), Mid -> Neon Purple (168, 70, 255), Treble -> Cyber Cyan (40, 245, 235)
-                    let mut r = (bass * 255.0 + mid * 168.0 + treble * 40.0).clamp(0.0, 255.0);
-                    let mut g = (bass * 35.0 + mid * 70.0 + treble * 245.0).clamp(0.0, 255.0);
-                    let mut b = (bass * 70.0 + mid * 255.0 + treble * 235.0).clamp(0.0, 255.0);
-                    let energy = bass.max(mid).max(treble);
-                    if energy < 0.05 {
-                        r = cfg.kbd_r as f32 * 0.12;
-                        g = cfg.kbd_g as f32 * 0.12;
-                        b = cfg.kbd_b as f32 * 0.12;
-                    }
-                    // Beat-drop colored flash (non-white customizable flash color)
-                    if bands.drop_flash > 0.25 {
-                        let d = bands.drop_flash.clamp(0.0, 1.0);
-                        r = lerp(r, auto_cfg.drop_flash_r as f32, d) as f32;
-                        g = lerp(g, auto_cfg.drop_flash_g as f32, d) as f32;
-                        b = lerp(b, auto_cfg.drop_flash_b as f32, d) as f32;
-                    }
-                    let _ = hardware::write_kbd_rgb(
-                        r.round() as u8,
-                        g.round() as u8,
-                        b.round() as u8,
-                        cfg.kbd_brightness,
-                    );
-                    tokio::time::sleep(Duration::from_millis(33)).await;
+                    tokio::time::sleep(Duration::from_millis(25)).await;
                 }
                 _ => {
                     tokio::time::sleep(Duration::from_millis(150)).await;

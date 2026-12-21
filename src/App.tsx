@@ -126,8 +126,7 @@ const EFFECTS: { id: RgbEffect; label: string; desc: string }[] = [
   { id: "cyber_pulse", label: "Cyber Pulse", desc: "İki neon renk arası nabız" },
   { id: "temp_reactive", label: "Termal Tepki", desc: "CPU ısısına göre renk değişimi" },
   { id: "ambilight", label: "Ekran Ambilight", desc: "Ekrandaki ortalama renge uyum" },
-  { id: "audio_reactive", label: "Müzik Bas", desc: "PipeWire bas ritmi + beat-drop" },
-  { id: "audio_multiband", label: "Müzik 3-Bant", desc: "Bas Kırmızı • Mid Mor • Tiz Cyan" },
+  { id: "audio_reactive", label: "Müzik Bas Pro", desc: "Sub-bass + Kick + Beat-Drop flaş" },
 ];
 
 const DEFAULT_AUTOMATION: AutomationConfig = {
@@ -140,7 +139,8 @@ const DEFAULT_AUTOMATION: AutomationConfig = {
   idle_off_enabled: false,
   idle_timeout_secs: 300,
   game_mode_enabled: true,
-  game_processes: ["cs2", "Cyberpunk2077", "blender", "steam_app_"],
+  auto_hud_on_game: true,
+  game_processes: ["blender"],
   game_profile_id: "turbo",
   normal_profile_id: "balanced",
   game_rgb_r: 255,
@@ -150,6 +150,7 @@ const DEFAULT_AUTOMATION: AutomationConfig = {
   drop_flash_r: 255,
   drop_flash_g: 210,
   drop_flash_b: 60,
+  music_bass_club_mode: false,
 };
 
 const DEFAULT_THERMAL: ThermalAlertConfig = {
@@ -217,9 +218,9 @@ export default function App() {
   const [toast, setToast] = useState<{ msg: string; err?: boolean } | null>(null);
   const [audioBands, setAudioBands] = useState<AudioBands>({
     bass: 0,
-    mid: 0,
-    treble: 0,
+    punch: 0,
     drop_flash: 0,
+    beat_hue: 175,
   });
   const [thermalConfig, setThermalConfig] =
     useState<ThermalAlertConfig>(DEFAULT_THERMAL);
@@ -290,20 +291,17 @@ export default function App() {
     return () => clearInterval(id);
   }, []);
 
-  // Poll live PipeWire 3-band levels only when an audio effect is active
+  // Poll live PipeWire Sub-Bass + Kick Punch levels only when audio_reactive is active
   useEffect(() => {
-    if (
-      lighting.kbd_effect !== "audio_reactive" &&
-      lighting.kbd_effect !== "audio_multiband"
-    ) {
-      setAudioBands({ bass: 0, mid: 0, treble: 0, drop_flash: 0 });
+    if (lighting.kbd_effect !== "audio_reactive") {
+      setAudioBands({ bass: 0, punch: 0, drop_flash: 0, beat_hue: 175 });
       return;
     }
     const id = setInterval(() => {
       invoke<AudioBands>("get_audio_bands")
         .then(setAudioBands)
         .catch(() => {});
-    }, 50);
+    }, 45);
     return () => clearInterval(id);
   }, [lighting.kbd_effect]);
 
@@ -860,50 +858,113 @@ export default function App() {
                 cpuTemp={telemetry.cpu_temp}
                 audioBands={audioBands}
                 ambilightRgb={autoStatus?.ambilight_rgb}
+                clubMode={autoConfig.music_bass_club_mode}
               />
 
-              {/* Live PipeWire 3-Band Visualizer when audio mode is active */}
-              {(lighting.kbd_effect === "audio_reactive" ||
-                lighting.kbd_effect === "audio_multiband") && (
-                <div className="glass-card rounded-2xl p-4 flex flex-wrap items-center justify-between gap-4">
-                  <div className="flex items-center gap-3">
-                    <Music size={18} style={{ color: accent }} />
-                    <div>
-                      <div className="text-xs font-bold text-white">
-                        {lighting.kbd_effect === "audio_multiband"
-                          ? "PipeWire 3-Bant Spektrum (Bas • Mid • Tiz + Drop Flaş)"
-                          : "PipeWire Canlı Bas Algılayıcı + Drop Flaş"}
-                      </div>
-                      <div className="text-[11px] text-slate-400">
-                        Bas: {Math.round(audioBands.bass * 100)}% • Mid:{" "}
-                        {Math.round(audioBands.mid * 100)}% • Tiz:{" "}
-                        {Math.round(audioBands.treble * 100)}%
+              {/* Live PipeWire Music Bass Pro Visualizer + Quick Controls */}
+              {lighting.kbd_effect === "audio_reactive" && (
+                <div className="glass-card rounded-2xl p-4 space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-4">
+                    <div className="flex items-center gap-3">
+                      <Music size={18} style={{ color: accent }} />
+                      <div>
+                        <div className="text-xs font-bold text-white">
+                          PipeWire Müzik Bas Pro (Sub-Bass + Kick + Beat-Drop)
+                        </div>
+                        <div className="text-[11px] text-slate-400">
+                          Bas: {Math.round(audioBands.bass * 100)}% • Vuruş:{" "}
+                          {Math.round(audioBands.punch * 100)}% • Drop:{" "}
+                          {Math.round(audioBands.drop_flash * 100)}%
+                        </div>
                       </div>
                     </div>
+                    <div className="flex items-end gap-1 h-9">
+                      {Array.from({ length: 16 }).map((_, i) => {
+                        const curve = Math.sin(((i + 1) / 17) * Math.PI);
+                        const energy =
+                          audioBands.bass * 0.65 + audioBands.punch * 0.45;
+                        const h = Math.max(
+                          14,
+                          Math.min(100, energy * 130 * (0.5 + curve * 0.7))
+                        );
+                        const isDrop = audioBands.drop_flash > 0.25;
+                        const dropHex = rgbToHex(
+                          autoConfig.drop_flash_r,
+                          autoConfig.drop_flash_g,
+                          autoConfig.drop_flash_b
+                        );
+                        return (
+                          <div
+                            key={i}
+                            className="w-1.5 rounded-full transition-all duration-75"
+                            style={{
+                              height: `${h}%`,
+                              background: isDrop
+                                ? dropHex
+                                : `linear-gradient(to top, ${accent}, ${rgbToHex(
+                                    lighting.kbd_secondary_r,
+                                    lighting.kbd_secondary_g,
+                                    lighting.kbd_secondary_b
+                                  )})`,
+                            }}
+                          />
+                        );
+                      })}
+                    </div>
                   </div>
-                  <div className="flex items-end gap-1.5 h-9">
-                    {[
-                      { val: audioBands.bass, c: "#ff2a5f" },
-                      { val: audioBands.bass * 0.9, c: "#ff2a5f" },
-                      { val: audioBands.bass * 0.75, c: "#f43f5e" },
-                      { val: audioBands.mid * 0.85, c: "#a855f7" },
-                      { val: audioBands.mid, c: "#a855f7" },
-                      { val: audioBands.mid * 0.9, c: "#c084fc" },
-                      { val: audioBands.treble * 0.85, c: "#22d3ee" },
-                      { val: audioBands.treble, c: "#42f5e3" },
-                      { val: audioBands.treble * 0.9, c: "#42f5e3" },
-                      { val: audioBands.drop_flash, c: "#fbbf24" },
-                    ].map((bar, i) => (
-                      <div
-                        key={i}
-                        className="w-2 rounded-full transition-all duration-75"
-                        style={{
-                          height: `${Math.max(14, Math.min(100, bar.val * 120))}%`,
-                          background: bar.c,
-                          boxShadow: bar.val > 0.3 ? `0 0 8px ${bar.c}` : "none",
+
+                  <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-slate-800/80 text-xs">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        updateAutoConfig({
+                          ...autoConfig,
+                          music_bass_club_mode: !autoConfig.music_bass_club_mode,
+                        })
+                      }
+                      className="px-3 py-1.5 rounded-lg font-semibold cursor-pointer transition-colors"
+                      style={{
+                        background: autoConfig.music_bass_club_mode
+                          ? `${accent}26`
+                          : "rgba(30,41,59,0.7)",
+                        color: autoConfig.music_bass_club_mode
+                          ? accent
+                          : "#cbd5e1",
+                        border: `1px solid ${
+                          autoConfig.music_bass_club_mode
+                            ? `${accent}77`
+                            : "rgba(148,163,184,0.16)"
+                        }`,
+                      }}
+                    >
+                      {autoConfig.music_bass_club_mode
+                        ? "✓ Club Modu (Her Basta Renk Değişir)"
+                        : "Club Modu: Kapalı (Çift Renk)"}
+                    </button>
+
+                    <div className="flex items-center gap-2">
+                      <span className="text-slate-400">Beat-Drop Flaş Rengi:</span>
+                      <input
+                        type="color"
+                        value={rgbToHex(
+                          autoConfig.drop_flash_r,
+                          autoConfig.drop_flash_g,
+                          autoConfig.drop_flash_b
+                        )}
+                        onChange={(e) => {
+                          const rgb = hexToRgb(e.target.value);
+                          if (rgb) {
+                            updateAutoConfig({
+                              ...autoConfig,
+                              drop_flash_r: rgb.r,
+                              drop_flash_g: rgb.g,
+                              drop_flash_b: rgb.b,
+                            });
+                          }
                         }}
+                        className="w-7 h-7 rounded cursor-pointer bg-transparent border-0"
                       />
-                    ))}
+                    </div>
                   </div>
                 </div>
               )}
