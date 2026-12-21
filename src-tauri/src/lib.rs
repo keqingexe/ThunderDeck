@@ -2,11 +2,30 @@ mod effects;
 mod hardware;
 
 use hardware::{ControlsState, CpuStatTracker, LightingConfig, Telemetry};
+use std::io::Write;
+use std::os::unix::net::{UnixListener, UnixStream};
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{Manager, State, WindowEvent};
 use tokio::sync::RwLock;
+
+fn single_instance_socket_path() -> PathBuf {
+    if let Ok(dir) = std::env::var("XDG_RUNTIME_DIR") {
+        PathBuf::from(dir).join("thunderobot-cc.sock")
+    } else {
+        PathBuf::from("/tmp/thunderobot-cc.sock")
+    }
+}
+
+fn show_main_window(app: &tauri::AppHandle) {
+    if let Some(win) = app.get_webview_window("main") {
+        let _ = win.show();
+        let _ = win.unminimize();
+        let _ = win.set_focus();
+    }
+}
 
 struct AppState {
     cpu_tracker: Mutex<CpuStatTracker>,
@@ -89,11 +108,22 @@ fn switch_effect_from_tray(lighting: Arc<RwLock<LightingConfig>>, effect: &'stat
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    let sock_path = single_instance_socket_path();
+
+    // If an instance is already running, ask it to show its window and exit immediately
+    if let Ok(mut stream) = UnixStream::connect(&sock_path) {
+        let _ = stream.write_all(b"SHOW\n");
+        return;
+    }
+    let _ = std::fs::remove_file(&sock_path);
+    let listener = UnixListener::bind(&sock_path).ok();
+
     let start_minimized = std::env::args().any(|a| a == "--minimized");
     let initial_lighting = hardware::load_lighting_config();
     let lighting_arc = Arc::new(RwLock::new(initial_lighting));
     let engine_arc = lighting_arc.clone();
     let tray_lighting_arc = lighting_arc.clone();
+    let quit_sock_path = sock_path.clone();
 
     tauri::Builder::default()
         .manage(AppState {
@@ -101,6 +131,17 @@ pub fn run() {
             lighting: lighting_arc,
         })
         .setup(move |app| {
+            // Listen for secondary launch attempts and bring existing window to front
+            if let Some(listener) = listener {
+                let handle = app.handle().clone();
+                std::thread::spawn(move || {
+                    for conn in listener.incoming().flatten() {
+                        drop(conn);
+                        show_main_window(&handle);
+                    }
+                });
+            }
+
             // Start background RGB effect engine
             tauri::async_runtime::spawn(async move {
                 effects::spawn_effect_engine(engine_arc);
@@ -149,7 +190,10 @@ pub fn run() {
                     "ef_rainbow" => switch_effect_from_tray(tray_lighting_arc.clone(), "rainbow"),
                     "ef_cyber_pulse" => switch_effect_from_tray(tray_lighting_arc.clone(), "cyber_pulse"),
                     "ef_temp_reactive" => switch_effect_from_tray(tray_lighting_arc.clone(), "temp_reactive"),
-                    "quit" => app.exit(0),
+                    "quit" => {
+                        let _ = std::fs::remove_file(&quit_sock_path);
+                        app.exit(0);
+                    }
                     _ => {}
                 })
                 .on_tray_icon_event(|tray, event| {
