@@ -1,4 +1,4 @@
-# My Control Center (Thunderobot RS / Uniwill Linux)
+# Kontrol Panelim (Thunderobot RS / Uniwill Linux)
 
 CachyOS + Hyprland kullanıyorum. Laptopum Thunderobot RS (i7-14700HX + RTX 5060) ve Linux'ta ne Tuxedo Control Center ne de OpenRGB klavye ışığını veya sensörleri görmüyordu, sadece Windows dualboot tarafında kendi Control Center'ı çalışıyordu.
 
