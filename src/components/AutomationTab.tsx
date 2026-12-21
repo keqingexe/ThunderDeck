@@ -14,6 +14,8 @@ import {
   AutomationConfig,
   AutomationRuntimeStatus,
   hexToRgb,
+  HudConfig,
+  HudPosition,
   PowerProfile,
   rgbToHex,
 } from "../types";
@@ -23,8 +25,10 @@ interface AutomationTabProps {
   status: AutomationRuntimeStatus | null;
   profiles: PowerProfile[];
   hudVisible: boolean;
+  hudConfig: HudConfig;
   accent: string;
   onChange: (next: AutomationConfig) => void;
+  onHudConfigChange: (next: HudConfig) => void;
   onTestFlash: () => void;
   onToggleHud: () => void;
 }
@@ -57,8 +61,10 @@ export const AutomationTab: React.FC<AutomationTabProps> = ({
   status,
   profiles,
   hudVisible,
+  hudConfig,
   accent,
   onChange,
+  onHudConfigChange,
   onTestFlash,
   onToggleHud,
 }) => {
@@ -139,6 +145,152 @@ export const AutomationTab: React.FC<AutomationTabProps> = ({
               })
             }
           />
+        </div>
+
+        {/* HUD Customization Panel */}
+        <div className="pt-3 border-t border-slate-800/80 space-y-4">
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+            {/* Corner Picker */}
+            <div className="space-y-1.5">
+              <div className="text-[11px] font-semibold text-slate-300">
+                HUD Konumu (Köşe)
+              </div>
+              <div className="grid grid-cols-2 gap-1.5">
+                {(
+                  [
+                    { id: "top_left", label: "↖ Sol Üst" },
+                    { id: "top_right", label: "↗ Sağ Üst" },
+                    { id: "bottom_left", label: "↙ Sol Alt" },
+                    { id: "bottom_right", label: "↘ Sağ Alt" },
+                  ] as { id: HudPosition; label: string }[]
+                ).map((pos) => {
+                  const active = hudConfig.position === pos.id;
+                  return (
+                    <button
+                      key={pos.id}
+                      type="button"
+                      onClick={() =>
+                        onHudConfigChange({ ...hudConfig, position: pos.id })
+                      }
+                      className="px-2.5 py-1.5 rounded-lg text-[11px] font-semibold cursor-pointer transition-colors"
+                      style={{
+                        background: active
+                          ? `${accent}26`
+                          : "rgba(15,23,42,0.75)",
+                        color: active ? accent : "#94a3b8",
+                        border: `1px solid ${
+                          active ? `${accent}77` : "rgba(148,163,184,0.14)"
+                        }`,
+                      }}
+                    >
+                      {pos.label}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* Scale Slider */}
+            <div className="space-y-2">
+              <div className="flex justify-between text-[11px]">
+                <span className="font-semibold text-slate-300">Boyut (Ölçek)</span>
+                <span className="font-mono font-bold text-cyan-300">
+                  {Math.round(hudConfig.scale * 100)}%
+                </span>
+              </div>
+              <input
+                type="range"
+                min={0.8}
+                max={1.5}
+                step={0.05}
+                value={hudConfig.scale}
+                onChange={(e) =>
+                  onHudConfigChange({
+                    ...hudConfig,
+                    scale: Number(e.target.value),
+                  })
+                }
+                className="w-full cyber-slider"
+              />
+
+              <div className="flex justify-between text-[11px] pt-1">
+                <span className="font-semibold text-slate-300">Şeffaflık (Opaklık)</span>
+                <span className="font-mono font-bold text-purple-300">
+                  {Math.round(hudConfig.opacity * 100)}%
+                </span>
+              </div>
+              <input
+                type="range"
+                min={0.45}
+                max={0.95}
+                step={0.05}
+                value={hudConfig.opacity}
+                onChange={(e) =>
+                  onHudConfigChange({
+                    ...hudConfig,
+                    opacity: Number(e.target.value),
+                  })
+                }
+                className="w-full cyber-slider"
+              />
+            </div>
+
+            {/* Visible Rows Toggles */}
+            <div className="space-y-1.5">
+              <div className="text-[11px] font-semibold text-slate-300">
+                Gösterilecek Satırlar
+              </div>
+              <div className="flex flex-wrap gap-1.5">
+                {(
+                  [
+                    { key: "show_fps", label: "FPS" },
+                    { key: "show_cpu", label: "CPU" },
+                    { key: "show_gpu", label: "GPU" },
+                    { key: "show_ram", label: "RAM" },
+                    { key: "show_vram", label: "VRAM" },
+                    { key: "show_footer", label: "Fan & W" },
+                  ] as {
+                    key:
+                      | "show_fps"
+                      | "show_cpu"
+                      | "show_gpu"
+                      | "show_ram"
+                      | "show_vram"
+                      | "show_footer";
+                    label: string;
+                  }[]
+                ).map((item) => {
+                  const on = hudConfig[item.key];
+                  return (
+                    <button
+                      key={item.key}
+                      type="button"
+                      onClick={() =>
+                        onHudConfigChange({ ...hudConfig, [item.key]: !on })
+                      }
+                      className="px-2.5 py-1 rounded-lg text-[11px] font-semibold cursor-pointer transition-colors"
+                      style={{
+                        background: on
+                          ? `${accent}24`
+                          : "rgba(15,23,42,0.65)",
+                        color: on ? accent : "#64748b",
+                        border: `1px solid ${
+                          on ? `${accent}66` : "rgba(148,163,184,0.12)"
+                        }`,
+                      }}
+                    >
+                      {on ? "✓ " : ""}
+                      {item.label}
+                    </button>
+                  );
+                })}
+              </div>
+              <div className="text-[10px] text-slate-500 leading-snug pt-0.5">
+                Canlı FPS için: <code className="text-slate-400">sudo pacman -S mangohud</code> ve Steam başlatma seçeneğine{" "}
+                <code className="text-slate-400">MANGOHUD_CONFIG=output_folder=/tmp,autostart_log=1 mangohud %command%</code>
+              </div>
+            </div>
+          </div>
         </div>
       </div>
 

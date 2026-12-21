@@ -2,6 +2,7 @@ mod audio;
 mod automation;
 mod effects;
 mod hardware;
+mod hud;
 mod layer_shell;
 mod monitor;
 mod power;
@@ -10,6 +11,7 @@ mod thermal;
 use audio::{AudioBands, AudioReactiveState};
 use automation::{AutomationConfig, AutomationRuntime, AutomationRuntimeStatus};
 use hardware::{ControlsState, CpuStatTracker, LightingConfig, Telemetry};
+use hud::{FpsInfo, HudConfig};
 use monitor::{ProcessMonitor, ProcessSnapshot, SessionHistory, SessionHistoryReport};
 use power::{PowerLiveStatus, PowerProfile, PowerProfilesStore};
 use std::io::Write;
@@ -18,7 +20,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
-use tauri::{Manager, State, WebviewUrl, WebviewWindowBuilder, WindowEvent};
+use tauri::{Emitter, Manager, State, WebviewUrl, WebviewWindowBuilder, WindowEvent};
 use thermal::ThermalAlertConfig;
 use tokio::sync::RwLock;
 
@@ -46,6 +48,7 @@ struct AppState {
     power_store: Arc<Mutex<PowerProfilesStore>>,
     auto_config: Arc<RwLock<AutomationConfig>>,
     auto_runtime: Arc<AutomationRuntime>,
+    hud_config: Arc<RwLock<HudConfig>>,
     history: Mutex<SessionHistory>,
     process_monitor: Mutex<ProcessMonitor>,
 }
@@ -256,9 +259,64 @@ fn snap_hyprland_hud_position() {
     });
 }
 
+#[tauri::command]
+fn get_live_fps() -> FpsInfo {
+    hud::read_live_fps()
+}
+
+#[tauri::command]
+async fn get_hud_config(state: State<'_, AppState>) -> Result<HudConfig, String> {
+    Ok(state.hud_config.read().await.clone())
+}
+
+#[tauri::command]
+async fn set_hud_config(
+    config: HudConfig,
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+) -> Result<HudConfig, String> {
+    hud::save_config(&config);
+    {
+        let mut lock = state.hud_config.write().await;
+        *lock = config.clone();
+    }
+    let _ = app.emit("hud-config-updated", &config);
+
+    if let Some(win) = app.get_webview_window("hud") {
+        let (w, h) = config.window_size();
+        if let Ok(gtk_win) = win.gtk_window() {
+            use gtk::prelude::{GtkWindowExt, WidgetExt};
+            gtk_win.set_size_request(w, h);
+            gtk_win.resize(w, h);
+            layer_shell::update_hud_layer_position(
+                &gtk_win,
+                &config.position,
+                config.margin_x,
+                config.margin_y,
+            );
+        } else {
+            let _ = win.set_size(tauri::LogicalSize::new(w as f64, h as f64));
+        }
+    }
+    Ok(config)
+}
+
 pub fn set_hud_overlay_visible(app: &tauri::AppHandle, show: bool) -> Result<bool, String> {
+    let cfg = hud::load_config();
+    let (w, h) = cfg.window_size();
+
     if let Some(win) = app.get_webview_window("hud") {
         if show {
+            if let Ok(gtk_win) = win.gtk_window() {
+                use gtk::prelude::WidgetExt;
+                gtk_win.set_size_request(w, h);
+                layer_shell::update_hud_layer_position(
+                    &gtk_win,
+                    &cfg.position,
+                    cfg.margin_x,
+                    cfg.margin_y,
+                );
+            }
             let _ = win.show();
             let _ = win.set_ignore_cursor_events(true);
         } else {
@@ -271,13 +329,11 @@ pub fn set_hud_overlay_visible(app: &tauri::AppHandle, show: bool) -> Result<boo
         return Ok(false);
     }
 
-    // Build hidden first so gtk-layer-shell can attach OVERLAY + TOP|LEFT before GTK realizes it
+    // Build hidden first so gtk-layer-shell can attach OVERLAY + corner anchor before GTK realizes it
     let win = WebviewWindowBuilder::new(app, "hud", WebviewUrl::App("index.html?mode=hud".into()))
         .title("Thunderobot HUD")
-        .inner_size(252.0, 142.0)
-        .min_inner_size(252.0, 142.0)
-        .max_inner_size(252.0, 142.0)
-        .position(14.0, 14.0)
+        .inner_size(w as f64, h as f64)
+        .position(cfg.margin_x as f64, cfg.margin_y as f64)
         .decorations(false)
         .transparent(true)
         .always_on_top(true)
@@ -292,8 +348,13 @@ pub fn set_hud_overlay_visible(app: &tauri::AppHandle, show: bool) -> Result<boo
     let mut used_layer_shell = false;
     if let Ok(gtk_win) = win.gtk_window() {
         use gtk::prelude::WidgetExt;
-        gtk_win.set_size_request(252, 142);
-        used_layer_shell = layer_shell::configure_hud_as_overlay(&gtk_win);
+        gtk_win.set_size_request(w, h);
+        used_layer_shell = layer_shell::configure_hud_as_overlay(
+            &gtk_win,
+            &cfg.position,
+            cfg.margin_x,
+            cfg.margin_y,
+        );
     }
 
     if !used_layer_shell {
@@ -463,6 +524,7 @@ pub fn run() {
     let power_store_arc = Arc::new(Mutex::new(power::load_store()));
     let auto_config_arc = Arc::new(RwLock::new(automation::load_config()));
     let auto_runtime_arc = Arc::new(AutomationRuntime::default());
+    let hud_config_arc = Arc::new(RwLock::new(hud::load_config()));
 
     let engine_lighting_arc = lighting_arc.clone();
     let engine_audio_arc = audio_arc.clone();
@@ -491,6 +553,7 @@ pub fn run() {
             power_store: power_store_arc,
             auto_config: auto_config_arc,
             auto_runtime: auto_runtime_arc,
+            hud_config: hud_config_arc,
             history: Mutex::new(SessionHistory::default()),
             process_monitor: Mutex::new(ProcessMonitor::default()),
         })
@@ -644,6 +707,9 @@ pub fn run() {
             kill_process,
             get_hud_visible,
             toggle_hud_overlay,
+            get_hud_config,
+            set_hud_config,
+            get_live_fps,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

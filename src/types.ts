@@ -55,6 +55,33 @@ export type RgbEffect =
   | "ambilight"
   | "audio_reactive";
 
+export type HudPosition =
+  | "top_left"
+  | "top_right"
+  | "bottom_left"
+  | "bottom_right";
+
+export interface HudConfig {
+  position: HudPosition;
+  scale: number;
+  opacity: number;
+  margin_x: number;
+  margin_y: number;
+  show_fps: boolean;
+  show_cpu: boolean;
+  show_gpu: boolean;
+  show_ram: boolean;
+  show_vram: boolean;
+  show_footer: boolean;
+}
+
+export interface FpsInfo {
+  fps: number | null;
+  frametime_ms: number | null;
+  source: string;
+  mangohud_installed: boolean;
+}
+
 export interface AudioBands {
   bass: number;
   punch: number;

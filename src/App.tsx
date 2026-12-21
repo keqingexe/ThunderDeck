@@ -26,6 +26,7 @@ import {
   COLOR_PRESETS,
   ControlsState,
   hexToRgb,
+  HudConfig,
   LightingConfig,
   PowerLiveStatus,
   PowerProfile,
@@ -128,6 +129,20 @@ const EFFECTS: { id: RgbEffect; label: string; desc: string }[] = [
   { id: "ambilight", label: "Ekran Ambilight", desc: "Ekrandaki ortalama renge uyum" },
   { id: "audio_reactive", label: "Müzik Bas Pro", desc: "Sub-bass + Kick + Beat-Drop flaş" },
 ];
+
+const DEFAULT_HUD_CONFIG: HudConfig = {
+  position: "top_left",
+  scale: 1.0,
+  opacity: 0.78,
+  margin_x: 14,
+  margin_y: 14,
+  show_fps: true,
+  show_cpu: true,
+  show_gpu: true,
+  show_ram: true,
+  show_vram: true,
+  show_footer: true,
+};
 
 const DEFAULT_AUTOMATION: AutomationConfig = {
   notif_flash_enabled: true,
@@ -232,6 +247,7 @@ export default function App() {
   const [autoStatus, setAutoStatus] =
     useState<AutomationRuntimeStatus | null>(null);
   const [hudVisible, setHudVisible] = useState(false);
+  const [hudConfig, setHudConfig] = useState<HudConfig>(DEFAULT_HUD_CONFIG);
 
   const accent = rgbToHex(lighting.kbd_r, lighting.kbd_g, lighting.kbd_b);
 
@@ -276,6 +292,10 @@ export default function App() {
 
     invoke<boolean>("get_hud_visible")
       .then(setHudVisible)
+      .catch(() => {});
+
+    invoke<HudConfig>("get_hud_config")
+      .then(setHudConfig)
       .catch(() => {});
   }, []);
 
@@ -454,7 +474,16 @@ export default function App() {
         show: null,
       });
       setHudVisible(visible);
-      showToast(visible ? "Oyun HUD sol üst köşede açıldı" : "Oyun HUD kapatıldı");
+      showToast(visible ? "Oyun HUD açıldı" : "Oyun HUD kapatıldı");
+    } catch (e) {
+      showToast(String(e), true);
+    }
+  };
+
+  const updateHudConfig = async (next: HudConfig) => {
+    setHudConfig(next);
+    try {
+      await invoke("set_hud_config", { config: next });
     } catch (e) {
       showToast(String(e), true);
     }
@@ -1388,8 +1417,10 @@ export default function App() {
                 status={autoStatus}
                 profiles={powerStore.profiles}
                 hudVisible={hudVisible}
+                hudConfig={hudConfig}
                 accent={accent}
                 onChange={updateAutoConfig}
+                onHudConfigChange={updateHudConfig}
                 onTestFlash={triggerTestFlash}
                 onToggleHud={handleToggleHud}
               />
