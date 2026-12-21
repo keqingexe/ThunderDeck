@@ -1,0 +1,91 @@
+@import "tailwindcss";
+
+@layer base {
+  body {
+    font-family: "Inter", "Segoe UI", system-ui, -apple-system, sans-serif;
+    background: #06090f;
+    color: #e2e8f0;
+    user-select: none;
+  }
+}
+
+.glass-card {
+  background: linear-gradient(
+    145deg,
+    rgba(15, 23, 42, 0.72) 0%,
+    rgba(9, 13, 24, 0.86) 100%
+  );
+  border: 1px solid rgba(148, 163, 184, 0.12);
+  backdrop-filter: blur(18px);
+  box-shadow: 0 12px 40px -12px rgba(0, 0, 0, 0.65),
+    inset 0 1px 0 0 rgba(255, 255, 255, 0.05);
+}
+
+.glass-card:hover {
+  border-color: rgba(66, 245, 227, 0.28);
+}
+
+.cyber-grid {
+  background-image: linear-gradient(
+      rgba(66, 245, 227, 0.03) 1px,
+      transparent 1px
+    ),
+    linear-gradient(90deg, rgba(66, 245, 227, 0.03) 1px, transparent 1px);
+  background-size: 32px 32px;
+}
+
+@keyframes spin-smooth {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.fan-spin {
+  animation-name: spin-smooth;
+  animation-timing-function: linear;
+  animation-iteration-count: infinite;
+}
+
+/* Custom sleek range slider */
+input[type="range"].cyber-slider {
+  -webkit-appearance: none;
+  appearance: none;
+  height: 6px;
+  border-radius: 999px;
+  background: rgba(30, 41, 59, 0.9);
+  outline: none;
+}
+
+input[type="range"].cyber-slider::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 18px;
+  height: 18px;
+  border-radius: 999px;
+  background: var(--accent-color, #42f5e3);
+  box-shadow: 0 0 14px var(--accent-color, #42f5e3);
+  border: 2px solid #06090f;
+  cursor: pointer;
+  transition: transform 0.15s ease;
+}
+
+input[type="range"].cyber-slider::-webkit-slider-thumb:hover {
+  transform: scale(1.18);
+}
+
+::-webkit-scrollbar {
+  width: 6px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: rgba(148, 163, 184, 0.22);
+  border-radius: 999px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(66, 245, 227, 0.45);
+}

@@ -1,0 +1,9 @@
+[Desktop Entry]
+Name=Thunderobot Control Center
+Comment=Thunderobot / Uniwill Linux Control Center
+Exec="/home/keqing/Control Center/thunderobot-cc/src-tauri/target/release/thunderobot-cc"
+Icon=/home/keqing/Control Center/logo/logo.png
+Terminal=false
+Type=Application
+Categories=System;Settings;HardwareSettings;
+StartupNotify=true
