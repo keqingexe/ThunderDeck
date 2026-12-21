@@ -189,6 +189,7 @@ fn get_hud_visible(app: tauri::AppHandle) -> bool {
 
 fn apply_hyprland_hud_rules() {
     // Inject live Hyprland rules (supports both Hyprland <=0.52 windowrulev2 and >=0.53 windowrule)
+    // y=48 places it cleanly right below Waybar in the top-left corner
     let rules_v2 = [
         "float, title:^(Thunderobot HUD)$",
         "pin, title:^(Thunderobot HUD)$",
@@ -196,7 +197,7 @@ fn apply_hyprland_hud_rules() {
         "noborder, title:^(Thunderobot HUD)$",
         "noshadow, title:^(Thunderobot HUD)$",
         "size 252 142, title:^(Thunderobot HUD)$",
-        "move 14 14, title:^(Thunderobot HUD)$",
+        "move 14 48, title:^(Thunderobot HUD)$",
     ];
     for r in rules_v2 {
         let _ = std::process::Command::new("hyprctl")
@@ -210,7 +211,7 @@ fn apply_hyprland_hud_rules() {
         "match:title ^(Thunderobot HUD)$, border_size 0",
         "match:title ^(Thunderobot HUD)$, no_shadow on",
         "match:title ^(Thunderobot HUD)$, size 252 142",
-        "match:title ^(Thunderobot HUD)$, move 14 14",
+        "match:title ^(Thunderobot HUD)$, move 14 48",
     ];
     for r in rules_new {
         let _ = std::process::Command::new("hyprctl")
@@ -219,16 +220,37 @@ fn apply_hyprland_hud_rules() {
     }
 }
 
+fn find_hud_hyprland_address() -> Option<String> {
+    let out = std::process::Command::new("hyprctl")
+        .args(["clients", "-j"])
+        .output()
+        .ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    let clients: serde_json::Value = serde_json::from_slice(&out.stdout).ok()?;
+    for c in clients.as_array()? {
+        if c.get("title").and_then(|v| v.as_str()) == Some("Thunderobot HUD") {
+            if let Some(addr) = c.get("address").and_then(|v| v.as_str()) {
+                return Some(addr.to_string());
+            }
+        }
+    }
+    None
+}
+
 fn snap_hyprland_hud_position() {
     std::thread::spawn(|| {
-        for delay_ms in [90u64, 240u64] {
+        for delay_ms in [100u64, 260u64, 500u64] {
             std::thread::sleep(std::time::Duration::from_millis(delay_ms));
-            let _ = std::process::Command::new("hyprctl")
-                .args([
-                    "--batch",
-                    "dispatch setfloating title:^Thunderobot HUD$; dispatch resizewindowpixel exact 252 142,title:^Thunderobot HUD$; dispatch movewindowpixel exact 14 14,title:^Thunderobot HUD$; dispatch pin title:^Thunderobot HUD$",
-                ])
-                .output();
+            if let Some(addr) = find_hud_hyprland_address() {
+                let batch = format!(
+                    "dispatch setfloating address:{addr}; dispatch resizewindowpixel exact 252 142,address:{addr}; dispatch movewindowpixel exact 14 48,address:{addr}; dispatch pin address:{addr}"
+                );
+                let _ = std::process::Command::new("hyprctl")
+                    .args(["--batch", &batch])
+                    .output();
+            }
         }
     });
 }
