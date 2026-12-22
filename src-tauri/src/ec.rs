@@ -25,19 +25,26 @@ fn acpi_call_exec(expr: &str) -> Result<String, String> {
     Ok(raw.replace('\0', "").trim().to_string())
 }
 
-pub fn read_ec_byte(addr: u16) -> Result<u8, String> {
-    let lo = addr & 0xFF;
-    let hi = (addr >> 8) & 0xFF;
-    let expr = format!("\\_SB.AMW0.WMBC 0 4 b{lo:02x}{hi:02x}000000010000");
-    let res = acpi_call_exec(&expr)?;
+fn parse_ec_response_byte(res: &str) -> Result<u8, String> {
     let inner = res.trim().trim_start_matches('{').trim_end_matches('}');
     let first = inner
         .split(',')
         .next()
         .ok_or_else(|| format!("Beklenmeyen EC yanıtı: {res}"))?
         .trim();
-    let hex_str = first.strip_prefix("0x").or_else(|| first.strip_prefix("0X")).unwrap_or(first);
+    let hex_str = first
+        .strip_prefix("0x")
+        .or_else(|| first.strip_prefix("0X"))
+        .unwrap_or(first);
     u8::from_str_radix(hex_str, 16).map_err(|e| format!("EC byte çözülemedi ({first}): {e}"))
+}
+
+pub fn read_ec_byte(addr: u16) -> Result<u8, String> {
+    let lo = addr & 0xFF;
+    let hi = (addr >> 8) & 0xFF;
+    let expr = format!("\\_SB.AMW0.WMBC 0 4 b{lo:02x}{hi:02x}000000010000");
+    let res = acpi_call_exec(&expr)?;
+    parse_ec_response_byte(&res)
 }
 
 pub fn write_ec_byte(addr: u16, value: u8) -> Result<(), String> {
@@ -95,4 +102,23 @@ pub fn set_fan_boost(enabled: bool) -> Result<FanBoostStatus, String> {
     let target = if enabled { FAN_MODE_BOOST } else { FAN_MODE_AUTO };
     write_ec_byte(EC_MAFAN_CONTROL_BYTE, target)?;
     Ok(get_fan_boost_status())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_ec_buffer_responses() {
+        assert_eq!(parse_ec_response_byte("{0x40, 0x00, 0x00}"), Ok(0x40));
+        assert_eq!(parse_ec_response_byte(" 0X0f "), Ok(0x0F));
+        assert_eq!(parse_ec_response_byte("{00, 01}"), Ok(0x00));
+        assert!(parse_ec_response_byte("Error: AE_NOT_FOUND").is_err());
+    }
+
+    #[test]
+    fn rejects_non_whitelisted_ec_write() {
+        let err = write_ec_byte(0x0769, 0x10).unwrap_err();
+        assert!(err.contains("izin listesinde değil"));
+    }
 }

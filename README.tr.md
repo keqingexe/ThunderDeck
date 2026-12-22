@@ -68,6 +68,8 @@ chmod +x install-udev.sh
 sudo ./install-udev.sh
 ```
 
+> Not: `install-udev.sh` herkese yazılabilir `0666` yerine `thunderobot` grubu ve `0660` izni oluşturup kullanıcını bu gruba ekler. Grup izninin aktif olması için kurulumdan sonra bir kez oturumu kapatıp açman gerekir.
+
 ### 4. Derle ve Çalıştır
 
 Gereksinimler: `rust`, `nodejs`, `npm`, `webkit2gtk-4.1`, `gtk3`, `libayatana-appindicator`.
@@ -82,7 +84,7 @@ cargo build --release --manifest-path src-tauri/Cargo.toml
 ### Hyprland Otomatik Başlatma (tray'de sessiz başlangıç)
 
 ```conf
-exec-once = /path/to/My-Control-Center/src-tauri/target/release/thunderobot-cc --minimized
+exec-once = /path/to/ThunderDeck/src-tauri/target/release/thunderobot-cc --minimized
 ```
 
 ## Notlar ve Bilinen Kısıtlar

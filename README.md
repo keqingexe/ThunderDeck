@@ -68,6 +68,8 @@ chmod +x install-udev.sh
 sudo ./install-udev.sh
 ```
 
+> Note: `install-udev.sh` creates a `thunderobot` group with `0660` permissions (instead of world-writable `0666`) and adds your user to it. Log out and back in once after running it for group membership to take effect.
+
 ### 4. Build & Run
 
 Dependencies: `rust`, `nodejs`, `npm`, `webkit2gtk-4.1`, `gtk3`, `libayatana-appindicator`.
@@ -82,7 +84,7 @@ cargo build --release --manifest-path src-tauri/Cargo.toml
 ### Hyprland Autostart (silent tray launch)
 
 ```conf
-exec-once = /path/to/My-Control-Center/src-tauri/target/release/thunderobot-cc --minimized
+exec-once = /path/to/ThunderDeck/src-tauri/target/release/thunderobot-cc --minimized
 ```
 
 ## Notes & Known Limitations

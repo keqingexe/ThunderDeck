@@ -58,7 +58,10 @@ struct AppState {
 #[tauri::command]
 fn get_telemetry(state: State<'_, AppState>) -> Telemetry {
     let t = {
-        let mut tracker = state.cpu_tracker.lock().unwrap();
+        let mut tracker = state
+            .cpu_tracker
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
         hardware::read_telemetry(&mut tracker)
     };
     if let Ok(mut hist) = state.history.lock() {
@@ -164,21 +167,36 @@ fn test_notification_flash(state: State<'_, AppState>) {
 
 #[tauri::command]
 fn get_session_history(state: State<'_, AppState>) -> SessionHistoryReport {
-    state.history.lock().unwrap().report()
+    state
+        .history
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .report()
 }
 
 #[tauri::command]
 fn clear_session_history(state: State<'_, AppState>) {
-    state.history.lock().unwrap().clear();
+    state
+        .history
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .clear();
 }
 
 #[tauri::command]
 fn get_processes(state: State<'_, AppState>) -> ProcessSnapshot {
     let (rx, tx) = {
-        let mut tracker = state.cpu_tracker.lock().unwrap();
+        let mut tracker = state
+            .cpu_tracker
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
         tracker.read_net_kbps()
     };
-    state.process_monitor.lock().unwrap().snapshot(rx, tx)
+    state
+        .process_monitor
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .snapshot(rx, tx)
 }
 
 #[tauri::command]
@@ -193,31 +211,78 @@ fn get_hud_visible(app: tauri::AppHandle) -> bool {
         .unwrap_or(false)
 }
 
-fn apply_hyprland_hud_rules() {
+fn active_hyprland_monitor_size() -> (i32, i32) {
+    let fallback = (1920, 1080);
+    let Ok(out) = std::process::Command::new("hyprctl")
+        .args(["monitors", "-j"])
+        .output()
+    else {
+        return fallback;
+    };
+    if !out.status.success() {
+        return fallback;
+    }
+    let Ok(monitors) = serde_json::from_slice::<serde_json::Value>(&out.stdout) else {
+        return fallback;
+    };
+    let Some(arr) = monitors.as_array() else {
+        return fallback;
+    };
+    let chosen = arr
+        .iter()
+        .find(|m| m.get("focused").and_then(|v| v.as_bool()) == Some(true))
+        .or_else(|| arr.first());
+    if let Some(mon) = chosen {
+        let w = mon.get("width").and_then(|v| v.as_i64()).unwrap_or(1920) as f64;
+        let h = mon.get("height").and_then(|v| v.as_i64()).unwrap_or(1080) as f64;
+        let scale = mon.get("scale").and_then(|v| v.as_f64()).unwrap_or(1.0).max(0.5);
+        return ((w / scale).round() as i32, (h / scale).round() as i32);
+    }
+    fallback
+}
+
+fn compute_hyprland_hud_rect(cfg: &HudConfig) -> (i32, i32, i32, i32) {
+    let (w, h) = cfg.window_size();
+    let (mon_w, mon_h) = active_hyprland_monitor_size();
+    let mx = cfg.margin_x.max(0);
+    let my = cfg.margin_y.max(0);
+    let is_top = !cfg.position.starts_with("bottom");
+    let is_left = !cfg.position.ends_with("right");
+
+    let x = if is_left { mx } else { (mon_w - w - mx).max(0) };
+    let y = if is_top { my } else { (mon_h - h - my).max(0) };
+    (x, y, w, h)
+}
+
+fn apply_hyprland_hud_rules(cfg: &HudConfig) {
     // Inject live Hyprland rules (supports both Hyprland <=0.52 windowrulev2 and >=0.53 windowrule)
-    // y=48 places it cleanly right below Waybar in the top-left corner
+    let (x, y, w, h) = compute_hyprland_hud_rect(cfg);
+    let size_v2 = format!("size {w} {h}, title:^(Thunderobot HUD)$");
+    let move_v2 = format!("move {x} {y}, title:^(Thunderobot HUD)$");
     let rules_v2 = [
         "float, title:^(Thunderobot HUD)$",
         "pin, title:^(Thunderobot HUD)$",
         "nofocus, title:^(Thunderobot HUD)$",
         "noborder, title:^(Thunderobot HUD)$",
         "noshadow, title:^(Thunderobot HUD)$",
-        "size 252 142, title:^(Thunderobot HUD)$",
-        "move 14 48, title:^(Thunderobot HUD)$",
+        size_v2.as_str(),
+        move_v2.as_str(),
     ];
     for r in rules_v2 {
         let _ = std::process::Command::new("hyprctl")
             .args(["keyword", "windowrulev2", r])
             .output();
     }
+    let size_new = format!("match:title ^(Thunderobot HUD)$, size {w} {h}");
+    let move_new = format!("match:title ^(Thunderobot HUD)$, move {x} {y}");
     let rules_new = [
         "match:title ^(Thunderobot HUD)$, float on",
         "match:title ^(Thunderobot HUD)$, pin on",
         "match:title ^(Thunderobot HUD)$, no_focus on",
         "match:title ^(Thunderobot HUD)$, border_size 0",
         "match:title ^(Thunderobot HUD)$, no_shadow on",
-        "match:title ^(Thunderobot HUD)$, size 252 142",
-        "match:title ^(Thunderobot HUD)$, move 14 48",
+        size_new.as_str(),
+        move_new.as_str(),
     ];
     for r in rules_new {
         let _ = std::process::Command::new("hyprctl")
@@ -245,13 +310,14 @@ fn find_hud_hyprland_address() -> Option<String> {
     None
 }
 
-fn snap_hyprland_hud_position() {
-    std::thread::spawn(|| {
+fn snap_hyprland_hud_position(cfg: HudConfig) {
+    std::thread::spawn(move || {
+        let (x, y, w, h) = compute_hyprland_hud_rect(&cfg);
         for delay_ms in [100u64, 260u64, 500u64] {
             std::thread::sleep(std::time::Duration::from_millis(delay_ms));
             if let Some(addr) = find_hud_hyprland_address() {
                 let batch = format!(
-                    "dispatch setfloating address:{addr}; dispatch resizewindowpixel exact 252 142,address:{addr}; dispatch movewindowpixel exact 14 48,address:{addr}; dispatch pin address:{addr}"
+                    "dispatch setfloating address:{addr}; dispatch resizewindowpixel exact {w} {h},address:{addr}; dispatch movewindowpixel exact {x} {y},address:{addr}; dispatch pin address:{addr}"
                 );
                 let _ = std::process::Command::new("hyprctl")
                     .args(["--batch", &batch])
@@ -296,11 +362,12 @@ async fn set_hud_config(
 
     if let Some(win) = app.get_webview_window("hud") {
         let (w, h) = config.window_size();
+        let mut updated_layer_shell = false;
         if let Ok(gtk_win) = win.gtk_window() {
             use gtk::prelude::{GtkWindowExt, WidgetExt};
             gtk_win.set_size_request(w, h);
             gtk_win.resize(w, h);
-            layer_shell::update_hud_layer_position(
+            updated_layer_shell = layer_shell::update_hud_layer_position(
                 &gtk_win,
                 &config.position,
                 config.margin_x,
@@ -308,6 +375,10 @@ async fn set_hud_config(
             );
         } else {
             let _ = win.set_size(tauri::LogicalSize::new(w as f64, h as f64));
+        }
+        if !updated_layer_shell {
+            apply_hyprland_hud_rules(&config);
+            snap_hyprland_hud_position(config.clone());
         }
     }
     Ok(config)
@@ -319,10 +390,11 @@ pub fn set_hud_overlay_visible(app: &tauri::AppHandle, show: bool) -> Result<boo
 
     if let Some(win) = app.get_webview_window("hud") {
         if show {
+            let mut updated_layer_shell = false;
             if let Ok(gtk_win) = win.gtk_window() {
                 use gtk::prelude::WidgetExt;
                 gtk_win.set_size_request(w, h);
-                layer_shell::update_hud_layer_position(
+                updated_layer_shell = layer_shell::update_hud_layer_position(
                     &gtk_win,
                     &cfg.position,
                     cfg.margin_x,
@@ -331,6 +403,9 @@ pub fn set_hud_overlay_visible(app: &tauri::AppHandle, show: bool) -> Result<boo
             }
             let _ = win.show();
             let _ = win.set_ignore_cursor_events(true);
+            if !updated_layer_shell {
+                snap_hyprland_hud_position(cfg);
+            }
         } else {
             let _ = win.hide();
         }
@@ -370,14 +445,14 @@ pub fn set_hud_overlay_visible(app: &tauri::AppHandle, show: bool) -> Result<boo
     }
 
     if !used_layer_shell {
-        apply_hyprland_hud_rules();
+        apply_hyprland_hud_rules(&cfg);
     }
 
     let _ = win.show();
     let _ = win.set_ignore_cursor_events(true);
 
     if !used_layer_shell {
-        snap_hyprland_hud_position();
+        snap_hyprland_hud_position(cfg);
     }
     Ok(true)
 }
@@ -419,7 +494,11 @@ fn test_thermal_notification() -> Result<(), String> {
 
 #[tauri::command]
 fn get_power_profiles(state: State<'_, AppState>) -> PowerProfilesStore {
-    state.power_store.lock().unwrap().clone()
+    state
+        .power_store
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .clone()
 }
 
 #[tauri::command]
@@ -432,7 +511,10 @@ fn save_power_profile(
     profile: PowerProfile,
     state: State<'_, AppState>,
 ) -> Result<PowerProfilesStore, String> {
-    let mut store = state.power_store.lock().unwrap();
+    let mut store = state
+        .power_store
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
     if let Some(existing) = store.profiles.iter_mut().find(|p| p.id == profile.id) {
         *existing = profile;
     } else {
@@ -447,7 +529,10 @@ fn delete_power_profile(
     id: String,
     state: State<'_, AppState>,
 ) -> Result<PowerProfilesStore, String> {
-    let mut store = state.power_store.lock().unwrap();
+    let mut store = state
+        .power_store
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
     if let Some(p) = store.profiles.iter().find(|p| p.id == id) {
         if p.builtin {
             return Err("Varsayılan profiller silinemez (düzenleyebilirsin)".to_string());
@@ -467,7 +552,10 @@ async fn apply_power_profile(
     state: State<'_, AppState>,
 ) -> Result<PowerProfilesStore, String> {
     let profile = {
-        let store = state.power_store.lock().unwrap();
+        let store = state
+            .power_store
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
         store
             .profiles
             .iter()
@@ -486,7 +574,10 @@ async fn apply_power_profile(
         }
     }
 
-    let mut store = state.power_store.lock().unwrap();
+    let mut store = state
+        .power_store
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
     store.active_profile_id = Some(profile.id);
     power::save_store(&store);
     Ok(store.clone())
@@ -574,8 +665,15 @@ pub fn run() {
             if let Some(listener) = listener {
                 let handle = app.handle().clone();
                 std::thread::spawn(move || {
-                    for conn in listener.incoming().flatten() {
-                        drop(conn);
+                    use std::io::Read;
+                    for mut conn in listener.incoming().flatten() {
+                        let _ = conn.set_read_timeout(Some(std::time::Duration::from_millis(200)));
+                        let mut buf = [0u8; 32];
+                        let n = conn.read(&mut buf).unwrap_or(0);
+                        let msg = std::str::from_utf8(&buf[..n]).unwrap_or("").trim();
+                        if msg == "PING" {
+                            continue;
+                        }
                         show_main_window(&handle);
                     }
                 });

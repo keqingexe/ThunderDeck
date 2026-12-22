@@ -123,7 +123,10 @@ impl AutomationRuntime {
             idle_secs: self.idle_secs.load(Ordering::Relaxed) as u64,
             low_battery_active: self.low_battery_active.load(Ordering::Relaxed),
             active_game: self.active_game.read().await.clone(),
-            ambilight_rgb: *self.ambilight_rgb.lock().unwrap(),
+            ambilight_rgb: *self
+                .ambilight_rgb
+                .lock()
+                .unwrap_or_else(|e| e.into_inner()),
         }
     }
 }
@@ -153,17 +156,8 @@ pub fn save_config(cfg: &AutomationConfig) {
     }
 }
 
-/// Captures a tiny 5% scaled Wayland screenshot via `grim` and computes a vibrant average RGB.
-fn capture_screen_average_rgb() -> Option<(u8, u8, u8)> {
-    let out = Command::new("grim")
-        .args(["-t", "ppm", "-s", "0.05", "-"])
-        .output()
-        .ok()?;
-    if !out.status.success() {
-        return None;
-    }
-    let data = &out.stdout;
-    if data.len() < 16 || &data[0..2] != b"P6" {
+fn parse_ppm_average_rgb(data: &[u8]) -> Option<(u8, u8, u8)> {
+    if data.len() < 12 || &data[0..2] != b"P6" {
         return None;
     }
 
@@ -210,7 +204,11 @@ fn capture_screen_average_rgb() -> Option<(u8, u8, u8)> {
         if max_c < 18.0 {
             continue;
         }
-        let sat = if max_c > 0.0 { (max_c - min_c) / max_c } else { 0.0 };
+        let sat = if max_c > 0.0 {
+            (max_c - min_c) / max_c
+        } else {
+            0.0
+        };
         let w = 0.35 + sat * 2.2;
         r_sum += r * w;
         g_sum += g * w;
@@ -234,6 +232,18 @@ fn capture_screen_average_rgb() -> Option<(u8, u8, u8)> {
     Some((rb, gb, bb))
 }
 
+/// Captures a tiny 5% scaled Wayland screenshot via `grim` and computes a vibrant average RGB.
+fn capture_screen_average_rgb() -> Option<(u8, u8, u8)> {
+    let out = Command::new("grim")
+        .args(["-t", "ppm", "-s", "0.05", "-"])
+        .output()
+        .ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    parse_ppm_average_rgb(&out.stdout)
+}
+
 /// Spawns Screen-Sync / Ambilight sampler (0% CPU when not in `ambilight` mode).
 pub fn spawn_ambilight_worker(runtime: Arc<AutomationRuntime>) {
     std::thread::spawn(move || {
@@ -250,7 +260,10 @@ pub fn spawn_ambilight_worker(runtime: Arc<AutomationRuntime>) {
                 smooth_r = smooth_r * 0.55 + r as f32 * 0.45;
                 smooth_g = smooth_g * 0.55 + g as f32 * 0.45;
                 smooth_b = smooth_b * 0.55 + b as f32 * 0.45;
-                let mut lock = runtime.ambilight_rgb.lock().unwrap();
+                let mut lock = runtime
+                    .ambilight_rgb
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner());
                 *lock = (
                     smooth_r.round() as u8,
                     smooth_g.round() as u8,
@@ -535,7 +548,9 @@ pub fn spawn_automation_watcher(
                             *lighting.write().await = new_light;
 
                             let profile_opt = {
-                                let mut store = power_store.lock().unwrap();
+                                let mut store = power_store
+                                    .lock()
+                                    .unwrap_or_else(|e| e.into_inner());
                                 let p = store
                                     .profiles
                                     .iter()
@@ -566,7 +581,9 @@ pub fn spawn_automation_watcher(
                             *lighting.write().await = prev_light;
                         }
                         let profile_opt = {
-                            let mut store = power_store.lock().unwrap();
+                            let mut store = power_store
+                                .lock()
+                                .unwrap_or_else(|e| e.into_inner());
                             let p = store
                                 .profiles
                                 .iter()
@@ -595,4 +612,31 @@ pub fn spawn_automation_watcher(
             }
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_ppm_with_comments_and_ignores_black_letterbox() {
+        let mut ppm = b"P6\n# grim screenshot\n2 1\n255\n".to_vec();
+        // Pixel 1: near-black letterbox (ignored), Pixel 2: vivid red
+        ppm.extend_from_slice(&[5, 5, 5, 220, 20, 20]);
+        let (r, g, b) = parse_ppm_average_rgb(&ppm).unwrap();
+        assert!(r > 220 && g < 20 && b < 20);
+    }
+
+    #[test]
+    fn returns_dark_fallback_for_all_black_ppm() {
+        let mut ppm = b"P6\n1 1\n255\n".to_vec();
+        ppm.extend_from_slice(&[0, 0, 0]);
+        assert_eq!(parse_ppm_average_rgb(&ppm), Some((18, 22, 32)));
+    }
+
+    #[test]
+    fn rejects_invalid_ppm_magic() {
+        assert_eq!(parse_ppm_average_rgb(b"P3\n1 1\n255\n255 0 0"), None);
+        assert_eq!(parse_ppm_average_rgb(b"P6\n"), None);
+    }
 }

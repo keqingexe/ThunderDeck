@@ -5,44 +5,32 @@ import {
   Activity,
   BatteryCharging,
   Bot,
-  Flame,
-  Gauge,
   History,
-  Keyboard,
-  Layers,
   ListTree,
-  Music,
   Palette,
   ShieldAlert,
   Sliders,
-  Sparkles,
-  Sun,
-  Wind,
   Zap,
 } from "lucide-react";
 import {
   AudioBands,
   AutomationConfig,
   AutomationRuntimeStatus,
-  COLOR_PRESETS,
   ControlsState,
   FanBoostStatus,
-  hexToRgb,
   HudConfig,
   LightingConfig,
   PowerLiveStatus,
   PowerProfile,
   PowerProfilesStore,
-  RgbEffect,
   rgbToHex,
   Telemetry,
   ThermalAlertConfig,
 } from "./types";
-import { FanTurbine } from "./components/FanTurbine";
-import { RadialGauge } from "./components/RadialGauge";
-import { KeyboardPreview } from "./components/KeyboardPreview";
-import { PowerProfilesPanel } from "./components/PowerProfilesPanel";
-import { ThermalAlertsPanel } from "./components/ThermalAlertsPanel";
+import { DashboardTab } from "./components/DashboardTab";
+import { LightingTab } from "./components/LightingTab";
+import { PowerTab } from "./components/PowerTab";
+import { SystemTab } from "./components/SystemTab";
 import { AutomationTab } from "./components/AutomationTab";
 import { ProcessMonitorTab } from "./components/ProcessMonitorTab";
 import { HistoryTab } from "./components/HistoryTab";
@@ -122,16 +110,6 @@ const DEFAULT_CONTROLS: ControlsState = {
   ctgp_offset: 0,
 };
 
-const EFFECTS: { id: RgbEffect; label: string; desc: string }[] = [
-  { id: "static", label: "Sabit Renk", desc: "Seçili rengi sabit tutar" },
-  { id: "breathing", label: "Nefes Alma", desc: "Yumuşak sinüs parlaklık dalgası" },
-  { id: "rainbow", label: "Gökkuşağı", desc: "Akıcı 360° spektrum döngüsü" },
-  { id: "cyber_pulse", label: "Cyber Pulse", desc: "İki neon renk arası nabız" },
-  { id: "temp_reactive", label: "Termal Tepki", desc: "CPU ısısına göre renk değişimi" },
-  { id: "ambilight", label: "Ekran Ambilight", desc: "Ekrandaki ortalama renge uyum" },
-  { id: "audio_reactive", label: "Müzik Bas Pro", desc: "Sub-bass + Kick + Beat-Drop flaş" },
-];
-
 const DEFAULT_HUD_CONFIG: HudConfig = {
   position: "top_left",
   scale: 1.0,
@@ -181,41 +159,6 @@ const DEFAULT_POWER_STORE: PowerProfilesStore = {
   active_profile_id: "balanced",
   profiles: [],
 };
-
-const SpringToggle: React.FC<{
-  label: string;
-  desc: string;
-  checked: boolean;
-  accent: string;
-  onChange: (val: boolean) => void;
-}> = ({ label, desc, checked, accent, onChange }) => (
-  <motion.div
-    whileHover={{ y: -2 }}
-    className="glass-card rounded-2xl p-4 flex items-center justify-between gap-4"
-  >
-    <div>
-      <div className="text-sm font-semibold text-slate-100">{label}</div>
-      <div className="text-xs text-slate-400 mt-0.5">{desc}</div>
-    </div>
-    <button
-      type="button"
-      onClick={() => onChange(!checked)}
-      className="w-13 h-7 rounded-full p-1 transition-colors duration-200 cursor-pointer shrink-0 flex items-center"
-      style={{
-        background: checked ? `${accent}cc` : "rgba(30, 41, 59, 0.9)",
-        boxShadow: checked ? `0 0 14px ${accent}66` : "none",
-      }}
-    >
-      <motion.div
-        layout
-        transition={{ type: "spring", stiffness: 520, damping: 32 }}
-        className={`w-5 h-5 rounded-full bg-white shadow-md ${
-          checked ? "ml-auto" : "mr-auto"
-        }`}
-      />
-    </button>
-  </motion.div>
-);
 
 export default function App() {
   if (
@@ -662,302 +605,23 @@ export default function App() {
               animate={{ opacity: 1, y: 0 }}
               exit={{ opacity: 0, y: -10 }}
               transition={{ duration: 0.22 }}
-              className="space-y-5"
             >
-              <div className="flex items-center justify-between">
-                <div>
-                  <h1 className="text-2xl font-bold tracking-tight text-white">
-                    Sistem Telemetrisi
-                  </h1>
-                  <p className="text-xs text-slate-400 mt-0.5">
-                    Canlı Uniwill EC sensörleri, fan hızları ve NVIDIA GPU verileri
-                  </p>
-                </div>
-                <div className="flex items-center gap-2">
-                  <button
-                    onClick={handleToggleHud}
-                    className="glass-card px-3 py-2 rounded-xl text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
-                    style={{
-                      borderColor: hudVisible ? `${accent}88` : undefined,
-                      color: hudVisible ? accent : "#cbd5e1",
-                    }}
-                  >
-                    <Layers size={14} />
-                    {hudVisible ? "HUD Açık" : "Oyun HUD"}
-                  </button>
-                  <div className="flex items-center gap-2 glass-card px-3.5 py-2 rounded-xl text-xs">
-                    <BatteryCharging size={15} style={{ color: accent }} />
-                    <span className="font-semibold text-white">
-                      {telemetry.battery_percent}%
-                    </span>
-                    {telemetry.battery_power_w > 0.2 && (
-                      <span className="text-cyan-300 font-mono">
-                        {telemetry.battery_power_w.toFixed(1)}W
-                      </span>
-                    )}
-                    {telemetry.battery_time_remaining_min !== null && (
-                      <span className="text-slate-400">
-                        • {Math.floor(telemetry.battery_time_remaining_min / 60)}s{" "}
-                        {telemetry.battery_time_remaining_min % 60}dk
-                      </span>
-                    )}
-                  </div>
-                </div>
-              </div>
-
-              {/* CPU & GPU Gauges */}
-              <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
-                <RadialGauge
-                  title="İşlemci (CPU)"
-                  subtitle={telemetry.cpu_model}
-                  temp={telemetry.cpu_temp}
-                  usage={telemetry.cpu_usage}
-                  extraLabel={`${telemetry.cpu_freq_mhz} MHz`}
-                  history={cpuHistory}
-                  accent={accent}
-                />
-                <RadialGauge
-                  title="Ekran Kartı (GPU)"
-                  subtitle={telemetry.gpu_name}
-                  temp={telemetry.gpu_temp}
-                  usage={telemetry.gpu_usage}
-                  extraLabel={`${telemetry.gpu_power_w.toFixed(1)} W`}
-                  history={gpuHistory}
-                  accent="#a855f7"
-                />
-              </div>
-
-              {/* NVIDIA GPU Extended Telemetry & RAM Strip */}
-              <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-                <div className="glass-card rounded-2xl p-3.5 text-xs">
-                  <div className="text-slate-400">NVIDIA Saat / Bellek</div>
-                  <div className="font-mono font-bold text-purple-300 text-sm mt-0.5">
-                    {telemetry.gpu_clock_mhz} / {telemetry.gpu_mem_clock_mhz} MHz
-                  </div>
-                  <div className="text-[10px] text-slate-500 mt-0.5">
-                    P-State: {telemetry.gpu_pstate} • Max {telemetry.gpu_power_max_w.toFixed(0)}W
-                  </div>
-                </div>
-                <div className="glass-card rounded-2xl p-3.5 text-xs">
-                  <div className="text-slate-400">GPU VRAM Kullanımı</div>
-                  <div className="font-mono font-bold text-pink-300 text-sm mt-0.5">
-                    {(telemetry.gpu_vram_used_mb / 1024).toFixed(2)} /{" "}
-                    {(telemetry.gpu_vram_total_mb / 1024).toFixed(1)} GB
-                  </div>
-                  <div className="text-[10px] text-slate-500 mt-0.5">
-                    Hibrit GPU: {telemetry.prime_run_available ? "prime-run Hazır" : "Standart"}
-                  </div>
-                </div>
-                <div className="glass-card rounded-2xl p-3.5 text-xs">
-                  <div className="text-slate-400">Sistem RAM</div>
-                  <div className="font-mono font-bold text-sky-300 text-sm mt-0.5">
-                    {(telemetry.ram_used_mb / 1024).toFixed(1)} /{" "}
-                    {(telemetry.ram_total_mb / 1024).toFixed(1)} GB
-                  </div>
-                  <div className="text-[10px] text-slate-500 mt-0.5">
-                    Ağ: ↓{telemetry.net_rx_kbps.toFixed(0)} / ↑{telemetry.net_tx_kbps.toFixed(0)} KB/s
-                  </div>
-                </div>
-                <div className="glass-card rounded-2xl p-3.5 text-xs">
-                  <div className="text-slate-400">Pil Gücü & Tahmin</div>
-                  <div className="font-mono font-bold text-emerald-300 text-sm mt-0.5">
-                    {telemetry.battery_power_w > 0.1
-                      ? `${telemetry.battery_power_w.toFixed(1)} W`
-                      : telemetry.battery_status}
-                  </div>
-                  <div className="text-[10px] text-slate-500 mt-0.5">
-                    {telemetry.battery_time_remaining_min !== null
-                      ? `Kalan: ${Math.floor(telemetry.battery_time_remaining_min / 60)} sa ${
-                          telemetry.battery_time_remaining_min % 60
-                        } dk`
-                      : `Mod: ${telemetry.charge_type}`}
-                  </div>
-                </div>
-              </div>
-
-              {/* Dual Spinning Fan Turbines */}
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
-                <FanTurbine
-                  label="Ana Fan (CPU)"
-                  rpm={telemetry.fan1_rpm}
-                  pwmPct={telemetry.fan1_pwm_pct}
-                  accent={fanBoost.enabled ? "#ef4444" : accent}
-                />
-                <FanTurbine
-                  label="İkincil Fan (GPU)"
-                  rpm={telemetry.fan2_rpm}
-                  pwmPct={telemetry.fan2_pwm_pct}
-                  accent={fanBoost.enabled ? "#f97316" : "#a855f7"}
-                />
-              </div>
-
-              {/* Hardware Fan Boost Card (EC 0x0751 = 0x40 via acpi_call) */}
-              <div
-                className="glass-card rounded-2xl p-4 flex flex-wrap items-center justify-between gap-4 border transition-colors"
-                style={{
-                  borderColor: fanBoost.enabled
-                    ? "rgba(239, 68, 68, 0.55)"
-                    : undefined,
-                  boxShadow: fanBoost.enabled
-                    ? "0 0 24px rgba(239, 68, 68, 0.18)"
-                    : undefined,
-                }}
-              >
-                <div className="flex items-center gap-3">
-                  <div
-                    className="w-10 h-10 rounded-xl flex items-center justify-center"
-                    style={{
-                      background: fanBoost.enabled
-                        ? "rgba(239, 68, 68, 0.2)"
-                        : `${accent}18`,
-                      border: `1px solid ${
-                        fanBoost.enabled
-                          ? "rgba(239, 68, 68, 0.5)"
-                          : `${accent}44`
-                      }`,
-                    }}
-                  >
-                    <Wind
-                      size={20}
-                      className={fanBoost.enabled ? "text-red-400 animate-spin" : ""}
-                      style={{ color: fanBoost.enabled ? undefined : accent }}
-                    />
-                  </div>
-                  <div>
-                    <div className="text-sm font-bold text-white flex items-center gap-2">
-                      Donanım Fan Boost (%100 Turbo)
-                      {fanBoost.enabled && (
-                        <span className="text-[10px] px-2 py-0.5 rounded-full bg-red-500/20 text-red-300 border border-red-500/40 font-semibold">
-                          MAKSİMUM RPM
-                        </span>
-                      )}
-                    </div>
-                    <div className="text-xs text-slate-400">
-                      {fanBoost.writable
-                        ? "Doğrudan Uniwill EC (0x0751) üzerinden çift fanı ~5000 RPM'e çıkarır"
-                        : "acpi_call izni gerekli: sudo ./install-udev.sh çalıştır"}
-                    </div>
-                  </div>
-                </div>
-                <motion.button
-                  whileTap={{ scale: 0.96 }}
-                  onClick={handleToggleFanBoost}
-                  className="px-4 py-2 rounded-xl text-xs font-bold cursor-pointer transition-colors"
-                  style={{
-                    background: fanBoost.enabled
-                      ? "rgba(239, 68, 68, 0.25)"
-                      : `${accent}22`,
-                    color: fanBoost.enabled ? "#fca5a5" : accent,
-                    border: `1px solid ${
-                      fanBoost.enabled
-                        ? "rgba(239, 68, 68, 0.65)"
-                        : `${accent}66`
-                    }`,
-                  }}
-                >
-                  {fanBoost.enabled ? "Fan Boost Kapat (Auto)" : "🚀 Fan Boost Aç"}
-                </motion.button>
-              </div>
-
-              {/* Quick Power Profile Strip */}
-              {powerStore.profiles.length > 0 && (
-                <div className="glass-card rounded-2xl p-4 flex flex-wrap items-center justify-between gap-3">
-                  <div className="flex items-center gap-3">
-                    <Gauge size={18} style={{ color: accent }} />
-                    <div>
-                      <div className="text-sm font-semibold text-white">
-                        Hızlı Güç Profili
-                      </div>
-                      <div className="text-xs text-slate-400">
-                        {powerLive
-                          ? `PL1 ${powerLive.pl1_watts}W / PL2 ${powerLive.pl2_watts}W • ${powerLive.governor}`
-                          : "Tek tıkla özel güç profilleri arası geçiş"}
-                      </div>
-                    </div>
-                  </div>
-                  <div className="flex flex-wrap items-center gap-2">
-                    {powerStore.profiles.slice(0, 4).map((p) => {
-                      const active = powerStore.active_profile_id === p.id;
-                      return (
-                        <button
-                          key={p.id}
-                          onClick={() => handleApplyProfile(p.id)}
-                          className="px-3 py-1.5 rounded-lg text-xs font-semibold cursor-pointer transition-all"
-                          style={{
-                            background: active
-                              ? `${accent}26`
-                              : "rgba(30,41,59,0.7)",
-                            color: active ? accent : "#cbd5e1",
-                            border: `1px solid ${
-                              active ? `${accent}77` : "rgba(148,163,184,0.16)"
-                            }`,
-                          }}
-                        >
-                          {p.name}
-                        </button>
-                      );
-                    })}
-                    <button
-                      onClick={() => setTab("power")}
-                      className="px-3 py-1.5 rounded-lg text-xs font-semibold text-slate-300 hover:text-white bg-slate-800/80 cursor-pointer"
-                    >
-                      Tümünü Yönet →
-                    </button>
-                  </div>
-                </div>
-              )}
-
-              {/* Quick RGB Bar */}
-              <div className="glass-card rounded-2xl p-4 flex flex-wrap items-center justify-between gap-4">
-                <div className="flex items-center gap-3">
-                  <Keyboard size={18} style={{ color: accent }} />
-                  <div>
-                    <div className="text-sm font-semibold text-white">
-                      Hızlı Klavye RGB
-                    </div>
-                    <div className="text-xs text-slate-400">
-                      Aktif efekt: <span className="text-slate-200">{lighting.kbd_effect}</span> • Parlaklık {lighting.kbd_brightness}/4
-                    </div>
-                  </div>
-                </div>
-                <div className="flex items-center gap-2">
-                  {COLOR_PRESETS.slice(0, 6).map((p) => (
-                    <motion.button
-                      key={p.hex}
-                      whileHover={{ scale: 1.2 }}
-                      whileTap={{ scale: 0.9 }}
-                      onClick={() =>
-                        updateLighting({
-                          kbd_r: p.r,
-                          kbd_g: p.g,
-                          kbd_b: p.b,
-                          kbd_brightness: lighting.kbd_brightness || 4,
-                        })
-                      }
-                      title={p.name}
-                      className="w-7 h-7 rounded-full cursor-pointer border-2 border-slate-900"
-                      style={{
-                        background: p.hex,
-                        boxShadow:
-                          accent.toLowerCase() === p.hex
-                            ? `0 0 14px ${p.hex}`
-                            : "none",
-                      }}
-                    />
-                  ))}
-                  <button
-                    onClick={() => setTab("lighting")}
-                    className="ml-2 px-3 py-1.5 rounded-lg text-xs font-semibold cursor-pointer"
-                    style={{
-                      background: `${accent}22`,
-                      color: accent,
-                      border: `1px solid ${accent}44`,
-                    }}
-                  >
-                    Efektler →
-                  </button>
-                </div>
-              </div>
+              <DashboardTab
+                telemetry={telemetry}
+                cpuHistory={cpuHistory}
+                gpuHistory={gpuHistory}
+                lighting={lighting}
+                fanBoost={fanBoost}
+                powerStore={powerStore}
+                powerLive={powerLive}
+                hudVisible={hudVisible}
+                accent={accent}
+                onToggleHud={handleToggleHud}
+                onToggleFanBoost={handleToggleFanBoost}
+                onApplyProfile={handleApplyProfile}
+                onUpdateLighting={updateLighting}
+                onNavigateTab={setTab}
+              />
             </motion.div>
           )}
 
@@ -968,367 +632,19 @@ export default function App() {
               animate={{ opacity: 1, y: 0 }}
               exit={{ opacity: 0, y: -10 }}
               transition={{ duration: 0.22 }}
-              className="space-y-5"
             >
-              <div>
-                <h1 className="text-2xl font-bold tracking-tight text-white">
-                  RGB & Aydınlatma Stüdyosu
-                </h1>
-                <p className="text-xs text-slate-400 mt-0.5">
-                  Rust efekt motoru ile canlı klavye animasyonları ve renk kontrolü
-                </p>
-              </div>
-
-              <KeyboardPreview
-                config={lighting}
+              <LightingTab
+                lighting={lighting}
                 cpuTemp={telemetry.cpu_temp}
                 audioBands={audioBands}
-                ambilightRgb={autoStatus?.ambilight_rgb}
-                clubMode={autoConfig.music_bass_club_mode}
+                autoConfig={autoConfig}
+                autoStatus={autoStatus}
+                hexInput={hexInput}
+                accent={accent}
+                onHexInputChange={setHexInput}
+                onUpdateLighting={updateLighting}
+                onUpdateAutoConfig={updateAutoConfig}
               />
-
-              {/* Live PipeWire Music Bass Pro Visualizer + Quick Controls */}
-              {lighting.kbd_effect === "audio_reactive" && (
-                <div className="glass-card rounded-2xl p-4 space-y-3">
-                  <div className="flex flex-wrap items-center justify-between gap-4">
-                    <div className="flex items-center gap-3">
-                      <Music size={18} style={{ color: accent }} />
-                      <div>
-                        <div className="text-xs font-bold text-white">
-                          PipeWire Müzik Bas Pro (Sub-Bass + Kick + Beat-Drop)
-                        </div>
-                        <div className="text-[11px] text-slate-400">
-                          Bas: {Math.round(audioBands.bass * 100)}% • Vuruş:{" "}
-                          {Math.round(audioBands.punch * 100)}% • Drop:{" "}
-                          {Math.round(audioBands.drop_flash * 100)}%
-                        </div>
-                      </div>
-                    </div>
-                    <div className="flex items-end gap-1 h-9">
-                      {Array.from({ length: 16 }).map((_, i) => {
-                        const curve = Math.sin(((i + 1) / 17) * Math.PI);
-                        const energy =
-                          audioBands.bass * 0.65 + audioBands.punch * 0.45;
-                        const h = Math.max(
-                          14,
-                          Math.min(100, energy * 130 * (0.5 + curve * 0.7))
-                        );
-                        const isDrop = audioBands.drop_flash > 0.25;
-                        const dropHex = rgbToHex(
-                          autoConfig.drop_flash_r,
-                          autoConfig.drop_flash_g,
-                          autoConfig.drop_flash_b
-                        );
-                        return (
-                          <div
-                            key={i}
-                            className="w-1.5 rounded-full transition-all duration-75"
-                            style={{
-                              height: `${h}%`,
-                              background: isDrop
-                                ? dropHex
-                                : `linear-gradient(to top, ${accent}, ${rgbToHex(
-                                    lighting.kbd_secondary_r,
-                                    lighting.kbd_secondary_g,
-                                    lighting.kbd_secondary_b
-                                  )})`,
-                            }}
-                          />
-                        );
-                      })}
-                    </div>
-                  </div>
-
-                  <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-slate-800/80 text-xs">
-                    <button
-                      type="button"
-                      onClick={() =>
-                        updateAutoConfig({
-                          ...autoConfig,
-                          music_bass_club_mode: !autoConfig.music_bass_club_mode,
-                        })
-                      }
-                      className="px-3 py-1.5 rounded-lg font-semibold cursor-pointer transition-colors"
-                      style={{
-                        background: autoConfig.music_bass_club_mode
-                          ? `${accent}26`
-                          : "rgba(30,41,59,0.7)",
-                        color: autoConfig.music_bass_club_mode
-                          ? accent
-                          : "#cbd5e1",
-                        border: `1px solid ${
-                          autoConfig.music_bass_club_mode
-                            ? `${accent}77`
-                            : "rgba(148,163,184,0.16)"
-                        }`,
-                      }}
-                    >
-                      {autoConfig.music_bass_club_mode
-                        ? "✓ Club Modu (Her Basta Renk Değişir)"
-                        : "Club Modu: Kapalı (Çift Renk)"}
-                    </button>
-
-                    <div className="flex items-center gap-2">
-                      <span className="text-slate-400">Beat-Drop Flaş Rengi:</span>
-                      <input
-                        type="color"
-                        value={rgbToHex(
-                          autoConfig.drop_flash_r,
-                          autoConfig.drop_flash_g,
-                          autoConfig.drop_flash_b
-                        )}
-                        onChange={(e) => {
-                          const rgb = hexToRgb(e.target.value);
-                          if (rgb) {
-                            updateAutoConfig({
-                              ...autoConfig,
-                              drop_flash_r: rgb.r,
-                              drop_flash_g: rgb.g,
-                              drop_flash_b: rgb.b,
-                            });
-                          }
-                        }}
-                        className="w-7 h-7 rounded cursor-pointer bg-transparent border-0"
-                      />
-                    </div>
-                  </div>
-                </div>
-              )}
-
-              {/* Effect Selector */}
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-                {EFFECTS.map((ef) => {
-                  const active = lighting.kbd_effect === ef.id;
-                  return (
-                    <motion.button
-                      key={ef.id}
-                      whileHover={{ y: -2 }}
-                      whileTap={{ scale: 0.97 }}
-                      onClick={() => updateLighting({ kbd_effect: ef.id })}
-                      className="glass-card rounded-xl p-3 text-left cursor-pointer relative overflow-hidden"
-                      style={{
-                        borderColor: active ? `${accent}aa` : undefined,
-                        boxShadow: active ? `0 0 20px ${accent}25` : undefined,
-                      }}
-                    >
-                      <div className="flex items-center justify-between mb-1">
-                        <Sparkles
-                          size={14}
-                          style={{ color: active ? accent : "#64748b" }}
-                        />
-                        {active && (
-                          <span
-                            className="w-2 h-2 rounded-full"
-                            style={{ background: accent }}
-                          />
-                        )}
-                      </div>
-                      <div className="text-xs font-bold text-white">
-                        {ef.label}
-                      </div>
-                      <div className="text-[10px] text-slate-400 mt-0.5 leading-snug">
-                        {ef.desc}
-                      </div>
-                    </motion.button>
-                  );
-                })}
-              </div>
-
-              {/* Color + Brightness + Speed Controls */}
-              <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
-                <div className="glass-card rounded-2xl p-5 space-y-4">
-                  <div className="text-sm font-semibold text-white flex items-center gap-2">
-                    <Palette size={16} style={{ color: accent }} />
-                    Renk Seçimi
-                  </div>
-
-                  <div className="flex items-center gap-3">
-                    <input
-                      type="color"
-                      value={accent}
-                      onChange={(e) => {
-                        const rgb = hexToRgb(e.target.value);
-                        if (rgb) {
-                          updateLighting({
-                            kbd_r: rgb.r,
-                            kbd_g: rgb.g,
-                            kbd_b: rgb.b,
-                          });
-                        }
-                      }}
-                      className="w-12 h-12 rounded-xl cursor-pointer bg-transparent border-0"
-                    />
-                    <div className="flex-1">
-                      <label className="text-[11px] text-slate-400 block mb-1">
-                        HEX Kodu
-                      </label>
-                      <input
-                        type="text"
-                        value={hexInput}
-                        onChange={(e) => {
-                          setHexInput(e.target.value);
-                          const rgb = hexToRgb(e.target.value);
-                          if (rgb) {
-                            updateLighting({
-                              kbd_r: rgb.r,
-                              kbd_g: rgb.g,
-                              kbd_b: rgb.b,
-                            });
-                          }
-                        }}
-                        className="w-full bg-slate-900/90 border border-slate-700/80 rounded-lg px-3 py-1.5 text-sm font-mono text-white focus:outline-none focus:border-cyan-400"
-                      />
-                    </div>
-                  </div>
-
-                  {(lighting.kbd_effect === "cyber_pulse" ||
-                    lighting.kbd_effect === "audio_reactive") && (
-                    <div className="flex items-center justify-between pt-2 border-t border-slate-800">
-                      <span className="text-xs text-slate-300">
-                        {lighting.kbd_effect === "audio_reactive"
-                          ? "Bas Vuruş (Drop) Rengi"
-                          : "İkinci Nabız Rengi"}
-                      </span>
-                      <input
-                        type="color"
-                        value={rgbToHex(
-                          lighting.kbd_secondary_r,
-                          lighting.kbd_secondary_g,
-                          lighting.kbd_secondary_b
-                        )}
-                        onChange={(e) => {
-                          const rgb = hexToRgb(e.target.value);
-                          if (rgb) {
-                            updateLighting({
-                              kbd_secondary_r: rgb.r,
-                              kbd_secondary_g: rgb.g,
-                              kbd_secondary_b: rgb.b,
-                            });
-                          }
-                        }}
-                        className="w-9 h-9 rounded-lg cursor-pointer bg-transparent border-0"
-                      />
-                    </div>
-                  )}
-
-                  <div className="grid grid-cols-4 gap-2 pt-1">
-                    {COLOR_PRESETS.map((p) => (
-                      <motion.button
-                        key={p.hex}
-                        whileHover={{ scale: 1.05 }}
-                        whileTap={{ scale: 0.95 }}
-                        onClick={() =>
-                          updateLighting({ kbd_r: p.r, kbd_g: p.g, kbd_b: p.b })
-                        }
-                        className="flex items-center gap-2 px-2.5 py-2 rounded-xl bg-slate-900/70 border border-slate-800 hover:border-slate-600 cursor-pointer"
-                      >
-                        <span
-                          className="w-3.5 h-3.5 rounded-full shrink-0"
-                          style={{
-                            background: p.hex,
-                            boxShadow: `0 0 8px ${p.hex}`,
-                          }}
-                        />
-                        <span className="text-[11px] text-slate-200 truncate">
-                          {p.name.split(" ")[1] || p.name}
-                        </span>
-                      </motion.button>
-                    ))}
-                  </div>
-                </div>
-
-                <div className="glass-card rounded-2xl p-5 space-y-5">
-                  <div className="text-sm font-semibold text-white flex items-center gap-2">
-                    <Sun size={16} style={{ color: accent }} />
-                    Parlaklık & Efekt Hızı
-                  </div>
-
-                  <div>
-                    <div className="flex justify-between text-xs mb-2">
-                      <span className="text-slate-400">Klavye Parlaklığı</span>
-                      <span className="font-bold text-white">
-                        {lighting.kbd_brightness === 0
-                          ? "Kapalı"
-                          : `${lighting.kbd_brightness} / 4`}
-                      </span>
-                    </div>
-                    <input
-                      type="range"
-                      min={0}
-                      max={4}
-                      value={lighting.kbd_brightness}
-                      onChange={(e) =>
-                        updateLighting({ kbd_brightness: Number(e.target.value) })
-                      }
-                      className="w-full cyber-slider"
-                    />
-                  </div>
-
-                  <div>
-                    <div className="flex justify-between text-xs mb-2">
-                      <span className="text-slate-400">
-                        {lighting.kbd_effect === "audio_reactive"
-                          ? "Bas Hassasiyeti (Gain)"
-                          : "Animasyon Hızı"}
-                      </span>
-                      <span className="font-bold text-white">
-                        {lighting.kbd_speed} / 10
-                      </span>
-                    </div>
-                    <input
-                      type="range"
-                      min={1}
-                      max={10}
-                      value={lighting.kbd_speed}
-                      onChange={(e) =>
-                        updateLighting({ kbd_speed: Number(e.target.value) })
-                      }
-                      className="w-full cyber-slider"
-                    />
-                  </div>
-
-                  {lighting.status_available && (
-                    <div className="pt-3 border-t border-slate-800/80 space-y-2">
-                      <div className="flex items-center justify-between">
-                        <span className="text-xs font-semibold text-slate-300">
-                          Lightbar / Status LED
-                        </span>
-                        <input
-                          type="color"
-                          value={rgbToHex(
-                            lighting.status_r,
-                            lighting.status_g,
-                            lighting.status_b
-                          )}
-                          onChange={(e) => {
-                            const rgb = hexToRgb(e.target.value);
-                            if (rgb) {
-                              updateLighting({
-                                status_r: rgb.r,
-                                status_g: rgb.g,
-                                status_b: rgb.b,
-                              });
-                            }
-                          }}
-                          className="w-8 h-8 rounded cursor-pointer bg-transparent border-0"
-                        />
-                      </div>
-                      <input
-                        type="range"
-                        min={0}
-                        max={200}
-                        value={lighting.status_brightness}
-                        onChange={(e) =>
-                          updateLighting({
-                            status_brightness: Number(e.target.value),
-                          })
-                        }
-                        className="w-full cyber-slider"
-                      />
-                    </div>
-                  )}
-                </div>
-              </div>
             </motion.div>
           )}
 
@@ -1339,165 +655,19 @@ export default function App() {
               animate={{ opacity: 1, y: 0 }}
               exit={{ opacity: 0, y: -10 }}
               transition={{ duration: 0.22 }}
-              className="space-y-5"
             >
-              <div>
-                <h1 className="text-2xl font-bold tracking-tight text-white">
-                  Güç Profilleri, Pil & GPU cTGP
-                </h1>
-                <p className="text-xs text-slate-400 mt-0.5">
-                  Ayrıntılı özel TDP/CPU profilleri, pil koruma ve Uniwill güç ayarları
-                </p>
-              </div>
-
-              <PowerProfilesPanel
-                store={powerStore}
-                live={powerLive}
+              <PowerTab
+                telemetry={telemetry}
+                controls={controls}
+                powerStore={powerStore}
+                powerLive={powerLive}
                 accent={accent}
-                onApply={handleApplyProfile}
-                onSave={handleSaveProfile}
-                onDelete={handleDeleteProfile}
+                onApplyProfile={handleApplyProfile}
+                onSaveProfile={handleSaveProfile}
+                onDeleteProfile={handleDeleteProfile}
+                onUpdateChargeMode={updateChargeMode}
+                onUpdateControl={updateControl}
               />
-
-              {/* Battery Overview */}
-              <div className="glass-card rounded-2xl p-5 space-y-4">
-                <div className="flex items-center justify-between">
-                  <div className="flex items-center gap-3">
-                    <BatteryCharging size={22} style={{ color: accent }} />
-                    <div>
-                      <div className="text-lg font-bold text-white">
-                        {telemetry.battery_percent}% • {telemetry.battery_status}
-                      </div>
-                      <div className="text-xs text-slate-400">
-                        Pil Sağlığı: %{telemetry.battery_health_pct}
-                      </div>
-                    </div>
-                  </div>
-                  <span
-                    className="text-xs font-semibold px-3 py-1 rounded-full"
-                    style={{
-                      background: `${accent}22`,
-                      color: accent,
-                      border: `1px solid ${accent}44`,
-                    }}
-                  >
-                    Mod: {telemetry.charge_type}
-                  </span>
-                </div>
-
-                <div className="h-3 rounded-full bg-slate-800/90 overflow-hidden">
-                  <motion.div
-                    className="h-full rounded-full"
-                    style={{
-                      background: `linear-gradient(90deg, ${accent}, #a855f7)`,
-                      boxShadow: `0 0 12px ${accent}`,
-                    }}
-                    animate={{ width: `${telemetry.battery_percent}%` }}
-                    transition={{ type: "spring", stiffness: 120, damping: 20 }}
-                  />
-                </div>
-
-                <div className="grid grid-cols-3 gap-3 pt-2">
-                  {[
-                    {
-                      id: "Standard",
-                      title: "Standard",
-                      desc: "Tam kapasite (%100 şarj)",
-                    },
-                    {
-                      id: "Long_Life",
-                      title: "Long Life",
-                      desc: "Pil ömrünü korur (prizde kullanım)",
-                    },
-                    {
-                      id: "Trickle",
-                      title: "Trickle",
-                      desc: "Yavaş / koruyucu şarj",
-                    },
-                  ].map((m) => {
-                    const active = telemetry.charge_type === m.id;
-                    return (
-                      <motion.button
-                        key={m.id}
-                        whileHover={{ y: -2 }}
-                        whileTap={{ scale: 0.98 }}
-                        onClick={() => updateChargeMode(m.id)}
-                        className="rounded-xl p-3.5 text-left border transition-all cursor-pointer"
-                        style={{
-                          background: active
-                            ? `${accent}18`
-                            : "rgba(15,23,42,0.6)",
-                          borderColor: active
-                            ? `${accent}88`
-                            : "rgba(148,163,184,0.12)",
-                        }}
-                      >
-                        <div className="text-sm font-bold text-white">
-                          {m.title}
-                        </div>
-                        <div className="text-[11px] text-slate-400 mt-0.5">
-                          {m.desc}
-                        </div>
-                      </motion.button>
-                    );
-                  })}
-                </div>
-              </div>
-
-              {/* GPU cTGP Offset */}
-              <div className="glass-card rounded-2xl p-5 space-y-3">
-                <div className="flex items-center justify-between">
-                  <div className="flex items-center gap-2">
-                    <Flame size={18} className="text-purple-400" />
-                    <div>
-                      <div className="text-sm font-semibold text-white">
-                        NVIDIA GPU cTGP Offset
-                      </div>
-                      <div className="text-xs text-slate-400">
-                        Dinamik GPU güç sınırı ofseti (Watt)
-                      </div>
-                    </div>
-                  </div>
-                  <span className="text-lg font-bold text-purple-300 tabular-nums">
-                    +{controls.ctgp_offset} W
-                  </span>
-                </div>
-                <input
-                  type="range"
-                  min={0}
-                  max={25}
-                  value={controls.ctgp_offset}
-                  onChange={(e) =>
-                    updateControl("ctgp_offset", e.target.value, "cTGP Offset")
-                  }
-                  className="w-full cyber-slider"
-                />
-              </div>
-
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                <SpringToggle
-                  label="Fişe Takınca Otomatik Açıl (AC Auto Boot)"
-                  desc="Adaptör bağlandığında cihaz otomatik başlasın"
-                  checked={controls.ac_auto_boot}
-                  accent={accent}
-                  onChange={(v) =>
-                    updateControl("ac_auto_boot", v ? "1" : "0", "AC Auto Boot")
-                  }
-                />
-                <SpringToggle
-                  label="USB PowerShare Yüksek"
-                  desc="Cihaz kapalıyken yüksek akımlı USB şarjı"
-                  checked={controls.usb_powershare_high}
-                  accent={accent}
-                  onChange={(v) =>
-                    updateControl(
-                      "usb_powershare_high",
-                      v ? "1" : "0",
-                      "USB PowerShare"
-                    )
-                  }
-                />
-              </div>
             </motion.div>
           )}
 
@@ -1559,87 +729,15 @@ export default function App() {
               animate={{ opacity: 1, y: 0 }}
               exit={{ opacity: 0, y: -10 }}
               transition={{ duration: 0.22 }}
-              className="space-y-5"
             >
-              <div>
-                <h1 className="text-2xl font-bold tracking-tight text-white">
-                  Donanım, Termal Uyarılar & Kısayollar
-                </h1>
-                <p className="text-xs text-slate-400 mt-0.5">
-                  Masaüstü sıcaklık bildirimleri ve Uniwill EC donanım kontrolleri
-                </p>
-              </div>
-
-              <ThermalAlertsPanel
-                config={thermalConfig}
+              <SystemTab
+                controls={controls}
+                thermalConfig={thermalConfig}
                 accent={accent}
-                onChange={updateThermalConfig}
-                onTest={triggerTestNotification}
+                onUpdateThermalConfig={updateThermalConfig}
+                onTestThermalNotification={triggerTestNotification}
+                onUpdateControl={updateControl}
               />
-
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                <SpringToggle
-                  label="Fn Kilidi (Fn Lock)"
-                  desc="F1-F12 tuşlarını doğrudan medya kısayolu yap"
-                  checked={controls.fn_lock}
-                  accent={accent}
-                  onChange={(v) =>
-                    updateControl("fn_lock", v ? "1" : "0", "Fn Lock")
-                  }
-                />
-                <SpringToggle
-                  label="Windows / Super Tuşu"
-                  desc="Oyunlarda yanlışlıkla basmamak için kapatabilirsin"
-                  checked={controls.super_key_enable}
-                  accent={accent}
-                  onChange={(v) =>
-                    updateControl(
-                      "super_key_enable",
-                      v ? "1" : "0",
-                      "Super Tuşu"
-                    )
-                  }
-                />
-                <SpringToggle
-                  label="Touchpad Kısayolu"
-                  desc="Touchpad açma/kapama kısayolunu etkinleştir"
-                  checked={controls.touchpad_toggle_enable}
-                  accent={accent}
-                  onChange={(v) =>
-                    updateControl(
-                      "touchpad_toggle_enable",
-                      v ? "1" : "0",
-                      "Touchpad Kısayolu"
-                    )
-                  }
-                />
-                <SpringToggle
-                  label="Uykuda Nefes Alma Efekti"
-                  desc="Suspend modunda durum ışığı nefes alsın"
-                  checked={controls.breathing_in_suspend}
-                  accent={accent}
-                  onChange={(v) =>
-                    updateControl(
-                      "breathing_in_suspend",
-                      v ? "1" : "0",
-                      "Uykuda Nefes Alma"
-                    )
-                  }
-                />
-                <SpringToggle
-                  label="Donanım Gökkuşağı Animasyonu"
-                  desc="EC dahili gökkuşağı bayrağını aç/kapat"
-                  checked={controls.rainbow_animation}
-                  accent={accent}
-                  onChange={(v) =>
-                    updateControl(
-                      "rainbow_animation",
-                      v ? "1" : "0",
-                      "Donanım Gökkuşağı"
-                    )
-                  }
-                />
-              </div>
             </motion.div>
           )}
         </AnimatePresence>

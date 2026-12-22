@@ -237,7 +237,10 @@ pub fn spawn_effect_engine(
                 }
                 "ambilight" => {
                     last_static_sig = None;
-                    let (r, g, b) = *auto_runtime.ambilight_rgb.lock().unwrap();
+                    let (r, g, b) = *auto_runtime
+                        .ambilight_rgb
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner());
                     apply_smoothed(
                         &mut smooth_r,
                         &mut smooth_g,
@@ -297,16 +300,33 @@ pub fn spawn_effect_engine(
     });
 }
 
+fn is_gui_socket_alive(sock: &std::path::Path) -> bool {
+    use std::io::Write;
+    use std::os::unix::net::UnixStream;
+
+    if !sock.exists() {
+        return false;
+    }
+    match UnixStream::connect(sock) {
+        Ok(mut stream) => {
+            let _ = stream.set_write_timeout(Some(Duration::from_millis(200)));
+            let _ = stream.write_all(b"PING\n");
+            true
+        }
+        Err(_) => false,
+    }
+}
+
 fn gui_is_running() -> bool {
     if let Ok(entries) = std::fs::read_dir("/run/user") {
         for entry in entries.flatten() {
             let sock = entry.path().join("thunderobot-cc.sock");
-            if sock.exists() {
+            if is_gui_socket_alive(&sock) {
                 return true;
             }
         }
     }
-    std::path::Path::new("/tmp/thunderobot-cc.sock").exists()
+    is_gui_socket_alive(std::path::Path::new("/tmp/thunderobot-cc.sock"))
 }
 
 pub fn run_headless_daemon(config_override: Option<String>) {
@@ -388,5 +408,48 @@ pub fn run_headless_daemon(config_override: Option<String>) {
                 std::thread::sleep(Duration::from_millis(300));
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::os::unix::net::UnixListener;
+
+    #[test]
+    fn hsv_and_lerp_produce_expected_colors() {
+        assert_eq!(hsv_to_rgb(0.0, 1.0, 1.0), (255, 0, 0));
+        assert_eq!(hsv_to_rgb(120.0, 1.0, 1.0), (0, 255, 0));
+        assert_eq!(hsv_to_rgb(240.0, 1.0, 1.0), (0, 0, 255));
+        assert_eq!(lerp(0.0, 100.0, 0.5), 50);
+        assert_eq!(lerp(10.0, 20.0, 2.0), 20);
+    }
+
+    #[test]
+    fn temp_to_rgb_transitions_from_cool_to_hot() {
+        assert_eq!(temp_to_rgb(40.0), (66, 245, 227));
+        let mid = temp_to_rgb(70.0);
+        assert_eq!(mid, (245, 158, 11));
+        let hot = temp_to_rgb(95.0);
+        assert_eq!(hot, (239, 35, 60));
+    }
+
+    #[test]
+    fn detects_live_vs_stale_gui_socket() {
+        let sock_path = std::env::temp_dir().join(format!(
+            "thunderdeck_test_sock_{}.sock",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_file(&sock_path);
+        assert!(!is_gui_socket_alive(&sock_path));
+
+        let listener = UnixListener::bind(&sock_path).unwrap();
+        assert!(is_gui_socket_alive(&sock_path));
+        drop(listener);
+
+        // File still exists on disk as a stale socket, but no process listens
+        assert!(sock_path.exists());
+        assert!(!is_gui_socket_alive(&sock_path));
+        let _ = std::fs::remove_file(&sock_path);
     }
 }

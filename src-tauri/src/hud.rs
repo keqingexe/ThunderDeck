@@ -1,5 +1,6 @@
 use serde::{Deserialize, Serialize};
-use std::fs;
+use std::fs::{self, File};
+use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
@@ -141,11 +142,24 @@ fn newest_mangohud_csv() -> Option<PathBuf> {
 }
 
 fn parse_mangohud_csv_tail(path: &Path) -> Option<(f32, f32)> {
-    let content = fs::read_to_string(path).ok()?;
+    const HEADER_READ_BYTES: usize = 4096;
+    const TAIL_READ_BYTES: u64 = 8192;
+
+    let mut file = File::open(path).ok()?;
+    let file_len = file.metadata().ok()?.len();
+    if file_len == 0 {
+        return None;
+    }
+
+    // Read only the first 4KB to locate column header indices
+    let header_len = (file_len as usize).min(HEADER_READ_BYTES);
+    let mut header_buf = vec![0u8; header_len];
+    file.read_exact(&mut header_buf).ok()?;
+    let header_text = String::from_utf8_lossy(&header_buf);
+
     let mut fps_idx: Option<usize> = None;
     let mut ft_idx: Option<usize> = None;
-
-    for line in content.lines() {
+    for line in header_text.lines() {
         let lower = line.to_lowercase();
         if lower.contains("fps") && lower.contains("frametime") {
             for (i, col) in lower.split(',').enumerate() {
@@ -160,7 +174,28 @@ fn parse_mangohud_csv_tail(path: &Path) -> Option<(f32, f32)> {
         }
     }
 
-    let last_data = content
+    // Seek near the end for large logs so polling stays O(1) even in multi-hour sessions
+    let tail_text = if file_len <= HEADER_READ_BYTES as u64 {
+        header_text.into_owned()
+    } else {
+        let seek_offset = file_len.saturating_sub(TAIL_READ_BYTES);
+        file.seek(SeekFrom::Start(seek_offset)).ok()?;
+        let mut tail_buf = Vec::with_capacity((file_len - seek_offset) as usize);
+        file.read_to_end(&mut tail_buf).ok()?;
+        let raw = String::from_utf8_lossy(&tail_buf);
+        // Drop the potentially truncated first line when we sought into the middle of the file
+        if seek_offset > 0 {
+            if let Some(nl) = raw.find('\n') {
+                raw[nl + 1..].to_string()
+            } else {
+                raw.into_owned()
+            }
+        } else {
+            raw.into_owned()
+        }
+    };
+
+    let last_data = tail_text
         .lines()
         .rev()
         .find(|l| !l.trim().is_empty() && l.trim().chars().next().is_some_and(|c| c.is_ascii_digit()))?;
@@ -194,5 +229,66 @@ pub fn read_live_fps() -> FpsInfo {
         frametime_ms: None,
         source: if installed { "waiting" } else { "no_mangohud" }.to_string(),
         mangohud_installed: installed,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Write;
+
+    fn temp_csv(name: &str, content: &str) -> PathBuf {
+        let path = std::env::temp_dir().join(format!(
+            "thunderdeck_test_{}_{}.csv",
+            std::process::id(),
+            name
+        ));
+        let mut f = File::create(&path).unwrap();
+        f.write_all(content.as_bytes()).unwrap();
+        path
+    }
+
+    #[test]
+    fn parses_small_mangohud_csv_with_custom_columns() {
+        let p = temp_csv(
+            "small",
+            "os,cpu,gpu\nLinux,i7,RTX\ncpu_load,fps,gpu_load,frametime\n12,143.64,78,6.96\n15,164.82,81,6.07\n",
+        );
+        let res = parse_mangohud_csv_tail(&p);
+        let _ = fs::remove_file(&p);
+        assert_eq!(res, Some((164.8, 6.1)));
+    }
+
+    #[test]
+    fn parses_large_mangohud_csv_via_tail_seek() {
+        let mut content = String::from("fps,frametime,cpu_load\n");
+        for i in 0..1000 {
+            content.push_str(&format!("{:.2},{:.2},45\n", 60.0 + (i % 10) as f32, 16.6));
+        }
+        content.push_str("239.94,4.17,52\n");
+        assert!(content.len() > 12_000);
+
+        let p = temp_csv("large", &content);
+        let res = parse_mangohud_csv_tail(&p);
+        let _ = fs::remove_file(&p);
+        assert_eq!(res, Some((239.9, 4.2)));
+    }
+
+    #[test]
+    fn returns_none_for_empty_csv() {
+        let p = temp_csv("empty", "");
+        let res = parse_mangohud_csv_tail(&p);
+        let _ = fs::remove_file(&p);
+        assert_eq!(res, None);
+    }
+
+    #[test]
+    fn hud_window_size_scales_and_clamps() {
+        let cfg = HudConfig::default();
+        let (w1, h1) = cfg.window_size();
+        let mut bigger = cfg.clone();
+        bigger.scale = 1.5;
+        let (w2, h2) = bigger.window_size();
+        assert!(w2 > w1 && h2 > h1);
     }
 }
