@@ -60,7 +60,7 @@ After=systemd-udevd.service systemd-modules-load.service
 
 [Service]
 Type=oneshot
-ExecStart=/bin/bash -c 'PATHS=(/sys/class/powercap/intel-rapl:0/constraint_*_power_limit_uw /sys/devices/system/cpu/cpu*/cpufreq/scaling_governor /sys/devices/system/cpu/cpu*/cpufreq/energy_performance_preference /sys/devices/system/cpu/intel_pstate/no_turbo /sys/devices/system/cpu/intel_pstate/max_perf_pct /proc/acpi/call); chgrp thunderobot "${PATHS[@]}" 2>/dev/null || true; chmod 0660 "${PATHS[@]}" 2>/dev/null || true'
+ExecStart=/bin/bash -c 'chgrp thunderobot /sys/class/powercap/intel-rapl:0/constraint_*_power_limit_uw /sys/devices/system/cpu/cpu*/cpufreq/scaling_governor /sys/devices/system/cpu/cpu*/cpufreq/energy_performance_preference /sys/devices/system/cpu/intel_pstate/no_turbo /sys/devices/system/cpu/intel_pstate/max_perf_pct /proc/acpi/call 2>/dev/null || true; chmod 0660 /sys/class/powercap/intel-rapl:0/constraint_*_power_limit_uw /sys/devices/system/cpu/cpu*/cpufreq/scaling_governor /sys/devices/system/cpu/cpu*/cpufreq/energy_performance_preference /sys/devices/system/cpu/intel_pstate/no_turbo /sys/devices/system/cpu/intel_pstate/max_perf_pct /proc/acpi/call 2>/dev/null || true'
 RemainAfterExit=yes
 
 [Install]
